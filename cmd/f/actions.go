@@ -126,7 +126,7 @@ func start(ctx context.Context, d deps, name string, repos []string) error {
 		}
 		ensureIssue(ctx, d, picked)
 		syncInBackground(ctx, picked)
-		return launch(ctx, d, picked, true)
+		return reopen(ctx, d, picked)
 	}
 	if err := checkName(name); err != nil {
 		return err
@@ -139,7 +139,7 @@ func start(ctx context.Context, d deps, name string, repos []string) error {
 		}
 		ensureIssue(ctx, d, name)
 		syncInBackground(ctx, name)
-		return launch(ctx, d, name, true)
+		return reopen(ctx, d, name)
 	}
 
 	if _, ok := feature.InTrash(d.layout, name); ok {
@@ -319,6 +319,19 @@ func featureRepos(d deps, name string) ([]string, error) {
 
 // launch runs the agent for the feature: in its own Herdr workspace when
 // called from inside Herdr, otherwise right here in this terminal.
+// reopen opens an existing feature (resuming its agent if it was asleep),
+// then puts the least recently opened idle agents beyond maxLiveAgents to sleep.
+func reopen(ctx context.Context, d deps, name string) error {
+	_ = feature.MarkOpened(d.layout, name)
+	if err := launch(ctx, d, name, true); err != nil {
+		return err
+	}
+	if !d.noHerdr && herdr.Inside() {
+		sleepOldAgents(ctx, d, name)
+	}
+	return nil
+}
+
 func launch(ctx context.Context, d deps, name string, reopen bool) error {
 	dir := feature.Dir(d.layout, name)
 	chat := agent.For(name, dir, reopen)

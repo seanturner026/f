@@ -34,6 +34,7 @@ type State struct {
 	// Flagged is the picker's "unread" mark (ctrl-u); opening the feature, or its agent doing anything, clears it.
 	Flagged bool       `json:"flagged,omitempty"`
 	Backlog bool       `json:"backlog,omitempty"` // parked: the picker lists it under the rest (ctrl-l)
+	Opened  time.Time  `json:"opened,omitzero"`   // last opened (f open, the picker): the oldest agents sleep first
 	Plan    model.Plan `json:"plan,omitzero"`     // beads progress, synced after each turn
 	// SyncNotes tell the agent what a background f sync changed (e.g. a repo reset to
 	// main after its PR merged); the f mod hands them over on the next prompt.
@@ -62,6 +63,12 @@ func SetFlagged(l Layout, name string, flagged, toggle bool) (bool, error) {
 		s.Flagged = flagged
 	})
 	return s.Flagged, err
+}
+
+// MarkOpened records that the feature was just opened.
+func MarkOpened(l Layout, name string) error {
+	_, err := UpdateState(l, name, func(s *State) { s.Opened = time.Now() })
+	return err
 }
 
 // ToggleBacklog moves the feature into the picker's backlog or out of it and

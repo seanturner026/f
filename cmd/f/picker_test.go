@@ -14,7 +14,8 @@ func TestPickerTable(t *testing.T) {
 	rows := []pickerRow{
 		{name: "install-ack", status: statusIdle, prs: []model.PR{{Status: model.PRStatusMerged}}},
 		{name: "webapp", current: true, status: statusWorking, prs: []model.PR{{Repo: "argocd", Status: model.PRStatusOpen, Checks: []model.Check{{State: model.CheckFail}}}}},
-		{name: "later", status: statusClosed, backlog: true},
+		{name: "later", status: statusIdle, backlog: true},
+		{name: "zzz", status: statusClosed, backlog: true},
 	}
 	titles, lines := pickerTable(rows)
 
@@ -23,7 +24,9 @@ func TestPickerTable(t *testing.T) {
 		"install-ack\t  install-ack  idle     —         1 merged  —",
 		"webapp\t● webapp       working  ✗ argocd  1 open    —",
 		"\t── backlog " + strings.Repeat("─", 40),
-		"later\t  later        closed   —         —         —",
+		"later\t  later        idle     —         —         —",
+		"\t── asleep (⏎ resumes) " + strings.Repeat("─", 40),
+		"zzz\t  zzz          asleep   —         —         —",
 	}
 	if len(lines) != len(want)-1 {
 		t.Fatalf("got %d lines, want %d", len(lines), len(want)-1)
