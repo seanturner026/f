@@ -86,11 +86,12 @@ picker too.
 
 | Key | Does |
 |---|---|
-| `enter` | Jump to the feature (recreates its workspace if closed) |
+| `enter` | Jump to the feature (recreates its workspace if closed; resumes its agent if asleep) |
 | `ctrl-x` | Remove the feature (to the trash for 14 days: `f restore <name>`) and close its workspace once the picker exits; instant, no questions, so remove several and then pick one |
 | `ctrl-n` | New feature: type its name in the search box first. Arrows (or `ctrl-j`/`ctrl-k`) still move the cursor |
 | `ctrl-u` | Mark the feature unread (or read again): AGENT shows `unread`, sorted with "needs you". Opening it, or the agent doing anything (working, done, needs you), marks it read |
 | `ctrl-l` | Move the feature to the backlog (or back): backlog features are listed under a divider, below the rest, in the same order. Nothing else changes: its agent and PRs keep going |
+| `ctrl-z` | Put the feature's agent to sleep: Claude Code exits (the session is kept) and the feature moves to the **asleep** section; ⏎ resumes it (`--continue`, a few seconds). Refused while the agent is working, waiting on you, or has an unseen result |
 | `ctrl-o` / `ctrl-y` | Open the feature's open PRs in the browser / copy them (like `/fprc`), without leaving the picker |
 | `ctrl-s` | Sync the feature in the background (as `f sync` does after a merge) |
 | `ctrl-t` | Trash: pick a removed feature to restore (it reappears in the picker) |
@@ -102,7 +103,10 @@ FEATURE · AGENT status (or `unread`) · CI of open PRs (`✓`, `⋯ running`, `
 PLAN (beads steps).
 
 Order: **needs you** (the agent asked something, or CI failing) → **done** (finished,
-unseen) → **working** → **idle** → **closed** (no agent running).
+unseen) → **working** → **idle** → **asleep** (no agent running; listed last, in its own section).
+At most 6 agents stay running: opening a feature puts the least recently opened idle ones to sleep
+(never one that's working, waiting on you, or unread). Idle sessions cost CPU and battery, and Herdr
+redraws every pane.
 
 ### Claude Code
 

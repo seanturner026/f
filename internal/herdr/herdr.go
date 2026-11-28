@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/seanturner026/f/internal/agent"
 	"github.com/seanturner026/f/internal/shell"
@@ -288,6 +289,30 @@ func atShell(ctx context.Context, r Runner, pane string) (bool, error) {
 		return false, fmt.Errorf("process info: %w", err)
 	}
 	return resp.Result.Info.Shell != 0 && resp.Result.Info.Foreground == resp.Result.Info.Shell, nil
+}
+
+// StopAgent ends what runs in pane's foreground (its agent) with SIGTERM,
+// leaving the pane at its shell; the session resumes with --continue.
+func StopAgent(ctx context.Context, r Runner, pane string) error {
+	var resp struct {
+		Result struct {
+			Info struct {
+				Foreground int `json:"foreground_process_group_id"`
+				Shell      int `json:"shell_pid"`
+			} `json:"process_info"`
+		} `json:"result"`
+	}
+	if err := call(ctx, r, &resp, "pane", "process-info", "--pane", pane); err != nil {
+		return fmt.Errorf("process info: %w", err)
+	}
+	fg := resp.Result.Info.Foreground
+	if fg <= 0 || fg == resp.Result.Info.Shell {
+		return nil // already at the shell
+	}
+	if err := syscall.Kill(-fg, syscall.SIGTERM); err != nil {
+		return fmt.Errorf("stop agent: %w", err)
+	}
+	return nil
 }
 
 // ReviveWorkspace restarts what f's tabs run (the chat agent, nvim, review,

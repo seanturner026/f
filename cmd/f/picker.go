@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -22,7 +23,7 @@ const (
 	statusDone     featureStatus = "done"      // the agent finished a turn you haven't seen
 	statusWorking  featureStatus = "working"
 	statusIdle     featureStatus = "idle"
-	statusClosed   featureStatus = "closed" // no agent running
+	statusClosed   featureStatus = "asleep" // no agent running: opening it resumes the session
 )
 
 // statusRank orders the picker: what needs you first.
@@ -92,11 +93,11 @@ func pickerRows(ctx context.Context, d deps) []pickerRow {
 			prs: state.AllPRs(), plan: state.Plan,
 		})
 	}
-	// The backlog last; above it, the workspace you're in first (where you
-	// are), then what needs you.
+	// Sections: active, backlog, asleep. Within each, the workspace you're in
+	// first (where you are), then what needs you.
 	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i].backlog != rows[j].backlog {
-			return rows[j].backlog
+		if si, sj := rows[i].section(), rows[j].section(); si != sj {
+			return si < sj
 		}
 		if rows[i].current != rows[j].current {
 			return rows[i].current
@@ -104,6 +105,27 @@ func pickerRows(ctx context.Context, d deps) []pickerRow {
 		return attention(rows[i]) < attention(rows[j])
 	})
 	return rows
+}
+
+// pickerSection is a group of picker rows, in display order.
+type pickerSection int
+
+const (
+	sectionActive pickerSection = iota
+	sectionBacklog
+	sectionAsleep
+)
+
+var sectionTitle = map[pickerSection]string{sectionBacklog: "backlog", sectionAsleep: "asleep (⏎ resumes)"}
+
+func (r pickerRow) section() pickerSection {
+	switch {
+	case r.status == statusClosed:
+		return sectionAsleep
+	case r.backlog:
+		return sectionBacklog
+	}
+	return sectionActive
 }
 
 // withUnread shows a ctrl-u mark as "unread" while the agent is idle or
@@ -142,7 +164,7 @@ func attention(r pickerRow) int {
 }
 
 // pickerKeys are the picker's keys besides ⏎ (open) and ctrl-n (new).
-const pickerKeys = "ctrl-x,ctrl-u,ctrl-l,ctrl-o,ctrl-y,ctrl-s,ctrl-t"
+const pickerKeys = "ctrl-x,ctrl-u,ctrl-l,ctrl-z,ctrl-o,ctrl-y,ctrl-s,ctrl-t"
 
 // pickerHelp is the side panel ? (or ctrl-/) toggles. No single quotes: it's
 // passed to the shell inside them.
@@ -153,6 +175,7 @@ ctrl-n  new: type its name first
 ctrl-x  remove (f restore undoes)
 ctrl-u  mark unread / read
 ctrl-l  move to the backlog / back
+ctrl-z  put its agent to sleep
 ctrl-o  open its PRs in the browser
 ctrl-y  copy its open PRs
 ctrl-s  sync in the background
@@ -195,7 +218,7 @@ func pickFeature(ctx context.Context, d deps) (name string, create bool, err err
 			"--expect="+pickerKeys, "--bind=ctrl-space:abort", `--bind=ctrl-n:become(printf 'ctrl-n\n%s\n' {q})`,
 			"--preview=printf '%s' '"+pickerHelp+"'", "--preview-window=right,36,hidden,border-left",
 			"--bind=?:toggle-preview,ctrl-/:toggle-preview",
-			"--no-hscroll", "--prompt=feature> ", "--header="+strings.Join(header, "\n"))
+			"--no-hscroll", "--bind=change:first", "--prompt=feature> ", "--header="+strings.Join(header, "\n"))
 		wait.End()
 		if err != nil || len(out) == 0 {
 			return "", false, err
@@ -206,7 +229,7 @@ func pickFeature(ctx context.Context, d deps) (name string, create bool, err err
 		}
 		if key == "" {
 			if name == "" {
-				continue // the backlog's divider
+				continue // a section divider
 			}
 			return name, false, nil
 		}
@@ -251,6 +274,14 @@ func pickerAction(ctx context.Context, d deps, key, name string) string {
 			return "moved " + name + " to the backlog"
 		}
 		return "moved " + name + " out of the backlog"
+	case "ctrl-z":
+		switch err := sleepAgent(ctx, d, name); {
+		case errors.Is(err, errBusy):
+			return name + ": " + err.Error() + ", not put to sleep"
+		case err != nil:
+			return red(err.Error())
+		}
+		return "put " + name + " to sleep (⏎ resumes it)"
 	case "ctrl-o":
 		n, err := openPRs(state.PRs)
 		switch {
@@ -323,7 +354,7 @@ const (
 // pickerTable renders rows as aligned columns: the title line (for fzf's
 // header) and one line per row, each prefixed with the feature name and a tab
 // (hidden by --with-nth; it's what the picker returns). A divider line with no
-// name starts the backlog.
+// name starts each section after the first.
 func pickerTable(rows []pickerRow) (string, []string) {
 	cells := make([][numColumns]string, len(rows))
 	var width [numColumns]int
@@ -359,8 +390,8 @@ func pickerTable(rows []pickerRow) (string, []string) {
 
 	lines := make([]string, 0, len(rows)+1)
 	for i, r := range rows {
-		if r.backlog && (i == 0 || !rows[i-1].backlog) {
-			lines = append(lines, "\t"+dim("── backlog "+strings.Repeat("─", 40)))
+		if s := r.section(); s != sectionActive && (i == 0 || rows[i-1].section() != s) {
+			lines = append(lines, "\t"+dim("── "+sectionTitle[s]+" "+strings.Repeat("─", 40)))
 		}
 		mark := "  "
 		if r.current {
