@@ -93,7 +93,7 @@ func pickerRows(ctx context.Context, d deps) []pickerRow {
 			prs: state.AllPRs(), plan: state.Plan,
 		})
 	}
-	// Sections: active, backlog, asleep. Within each, the workspace you're in
+	// Sections: active, backlog. Within each, the workspace you're in
 	// first (where you are), then what needs you.
 	sort.SliceStable(rows, func(i, j int) bool {
 		if si, sj := rows[i].section(), rows[j].section(); si != sj {
@@ -113,16 +113,12 @@ type pickerSection int
 const (
 	sectionActive pickerSection = iota
 	sectionBacklog
-	sectionAsleep
 )
 
-var sectionTitle = map[pickerSection]string{sectionBacklog: "backlog", sectionAsleep: "asleep (⏎ resumes)"}
+var sectionTitle = map[pickerSection]string{sectionBacklog: "backlog"}
 
 func (r pickerRow) section() pickerSection {
-	switch {
-	case r.status == statusClosed:
-		return sectionAsleep
-	case r.backlog:
+	if r.backlog {
 		return sectionBacklog
 	}
 	return sectionActive

@@ -25,7 +25,6 @@ func TestPickerTable(t *testing.T) {
 		"webapp\t● webapp       working  ✗ argocd  1 open    —",
 		"\t── backlog " + strings.Repeat("─", 40),
 		"later\t  later        idle     —         —         —",
-		"\t── asleep (⏎ resumes) " + strings.Repeat("─", 40),
 		"zzz\t  zzz          asleep   —         —         —",
 	}
 	if len(lines) != len(want)-1 {
