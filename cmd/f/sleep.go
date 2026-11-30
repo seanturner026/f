@@ -19,10 +19,8 @@ const maxLiveAgents = 6
 var errBusy = errors.New("its agent is busy")
 
 // sleepable reports whether an agent can be stopped without losing anything
-// you'd want to see: idle, not mid-turn, not waiting on you, not unread.
-func sleepable(s herdr.AgentStatus) bool {
-	return s == herdr.AgentIdle || s == herdr.AgentUnknown
-}
+// you'd want to see: idle. Unknown counts as busy: it could be mid-turn.
+func sleepable(s herdr.AgentStatus) bool { return s == herdr.AgentIdle }
 
 // sleepAgent stops the feature's chat agent (ctrl-z in the picker); opening the
 // feature resumes it (--continue).
