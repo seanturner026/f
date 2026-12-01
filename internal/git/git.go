@@ -296,6 +296,18 @@ func InBase(ctx context.Context, r Runner, wt, rev string, refs []string) bool {
 	return false
 }
 
+// Landed reports whether commit's change is in base by content (InBase): a PR
+// merged into another branch whose change reached base later. Fetches commit
+// if it isn't here (its branch may be gone).
+func Landed(ctx context.Context, r Runner, wt, commit, base string) bool {
+	if _, err := r.Run(ctx, wt, "git", "cat-file", "-e", commit+"^{commit}"); err != nil {
+		if _, err := r.Run(ctx, wt, "git", "fetch", "-q", "origin", commit); err != nil {
+			return false
+		}
+	}
+	return InBase(ctx, r, wt, commit, []string{base})
+}
+
 // MergedPrefix returns how many of commits (oldest first, on top of base's
 // history) are already in base by content (see InBase): the commits after
 // them were added since the merge.

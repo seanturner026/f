@@ -60,13 +60,14 @@ type PR struct {
 	Problem string `json:"problem,omitempty"`
 }
 
-// OnTrunk sets each PR's Trunk and marks merges into any other branch
-// PRStatusMergedOffTrunk (GitHub calls them merged, but nothing reached
-// trunk), then sets each PR's Problem. prs are one repo's.
-func OnTrunk(prs []PR, trunk string) {
+// OnTrunk sets each PR's Trunk and marks merges into any other branch whose
+// change isn't in trunk (landed says, by merge commit; nil: never)
+// PRStatusMergedOffTrunk, then sets each PR's Problem. prs are one repo's.
+func OnTrunk(prs []PR, trunk string, landed func(mergeOID string) bool) {
 	for i := range prs {
 		prs[i].Trunk = trunk
-		if prs[i].Status == PRStatusMerged && prs[i].Base != "" && prs[i].Base != trunk {
+		p := prs[i]
+		if p.Status == PRStatusMerged && p.Base != "" && p.Base != trunk && (landed == nil || p.MergeOID == "" || !landed(p.MergeOID)) {
 			prs[i].Status = PRStatusMergedOffTrunk
 		}
 	}
