@@ -190,6 +190,13 @@ func TestCheckCommand(t *testing.T) {
 		{name: "unrelated", cmd: "go test ./... && git status"},
 		{name: "python can't be inspected", cmd: `python3 -c "import boto3; boto3.Session(profile_name='mgmt-admin')"`},
 
+		{name: "pr to main", cmd: "gh pr create --base main --title x --body y"},
+		{name: "pr default base", cmd: "gh pr create --title x --body y"},
+		{name: "stack submit", cmd: "gh stack submit --open"},
+		{name: "pr to feature branch", cmd: "gh pr create --base feat --title x", block: true},
+		{name: "pr -B feature branch", cmd: "cd argocd && gh pr create -B feat-x --fill", block: true},
+		{name: "retarget onto feature branch", cmd: "gh pr edit 12 --base=feat", block: true},
+
 		// blocked: denied targets
 		{name: "prod context flag", cmd: "kubectl --context k8s-1-usw2-production get pods", block: true},
 		{name: "prod context = form", cmd: "kubectl get pods --context=k8s-public-1-usw2-production", block: true},

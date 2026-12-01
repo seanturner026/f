@@ -14,15 +14,15 @@ import (
 const ciLogLines = 150 // per failed job
 
 // ciFailure is one failed check with what we could get of its log, or a PR
-// that conflicts with its base.
+// problem CI can't see (it won't reach trunk, or it conflicts).
 type ciFailure struct {
-	pr       model.PR
-	conflict bool // conflicts with its base; check is empty
-	check    model.Check
-	repo     string // "<owner>/<repo>" of an Actions job; "" if not Actions
-	job      string // Actions job ID; "" if not Actions
-	log      string // excerpt; "" if unavailable
-	logErr   error
+	pr      model.PR
+	problem string // model.PR.Problem; check is empty
+	check   model.Check
+	repo    string // "<owner>/<repo>" of an Actions job; "" if not Actions
+	job     string // Actions job ID; "" if not Actions
+	log     string // excerpt; "" if unavailable
+	logErr  error
 }
 
 // ciFix refreshes the feature's PRs, collects merge conflicts and failing
@@ -83,11 +83,15 @@ func sendCIFix(ctx context.Context, d deps, name string) (int, error) {
 func collectFailures(prs []model.PR) []*ciFailure {
 	var out []*ciFailure
 	for _, p := range prs {
+		if p.Status == model.PRStatusMergedOffTrunk {
+			out = append(out, &ciFailure{pr: p, problem: p.Problem})
+			continue
+		}
 		if !p.Status.IsActive() {
 			continue
 		}
-		if p.Conflicting {
-			out = append(out, &ciFailure{pr: p, conflict: true})
+		if p.Problem != "" {
+			out = append(out, &ciFailure{pr: p, problem: p.Problem})
 		}
 		for _, c := range p.Checks {
 			if c.State != model.CheckFail {
@@ -124,7 +128,9 @@ func fetchLogs(ctx context.Context, d deps, name string, failures []*ciFailure) 
 // ciPrompt asks the agent to diagnose, fix and push, grouped by PR.
 func ciPrompt(failures []*ciFailure) string {
 	var b strings.Builder
-	b.WriteString("This feature's PRs need fixing. For each conflict: rebase the branch onto its base, resolve the conflicts " +
+	b.WriteString("This feature's PRs need fixing. For a PR that won't reach the default branch (merged into, or targeting, " +
+		"a branch with no open PR): get its change onto the default branch: retarget an open one (`gh pr edit <n> --base <default>`); " +
+		"for one already merged elsewhere, open a new PR to the default branch with that change. For each conflict: rebase the branch onto its base, resolve the conflicts " +
 		"keeping what both sides meant (a stack: `gh stack rebase`, bottom up), check it still builds, and force-push with lease. " +
 		"For each failing check: find the cause (read the code and the log), fix it, then commit and push so CI runs again. " +
 		"Ask me first only if the fix changes behavior or is a judgment call.\n")
@@ -134,8 +140,8 @@ func ciPrompt(failures []*ciFailure) string {
 			lastPR = key
 			fmt.Fprintf(&b, "\n## %s #%d %s\n%s\n", f.pr.Repo, f.pr.Number, f.pr.Title, f.pr.URL)
 		}
-		if f.conflict {
-			fmt.Fprintf(&b, "\n### ✗ conflicts with %s\n", f.pr.Base)
+		if f.problem != "" {
+			fmt.Fprintf(&b, "\n### ✗ %s\n", f.problem)
 			continue
 		}
 		fmt.Fprintf(&b, "\n### ✗ %s\n", f.check.Name)

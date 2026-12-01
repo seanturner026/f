@@ -82,6 +82,8 @@ func checkCall(args []string, r Rules, depth int) Verdict {
 		return checkAWS(args[1:], r)
 	case "kubectl", "k":
 		return checkKubectl(args[1:], r)
+	case "gh":
+		return checkGH(args[1:])
 	case "bash", "sh", "zsh":
 		for i, a := range args {
 			if a == "-c" && i+1 < len(args) && depth < 3 {
@@ -133,6 +135,25 @@ func checkKubectl(args []string, r Rules) Verdict {
 	}
 	if len(args) >= 3 && args[0] == "config" && (args[1] == "use-context" || args[1] == "set-context") && !ContextAllowed(r, args[2]) {
 		return Verdict{Block: true, Reason: fmt.Sprintf("kube context %q is not allowed for the agent", args[2])}
+	}
+	return Verdict{}
+}
+
+// trunks are the default branch names a hand-made PR may target.
+var trunks = map[string]bool{"main": true, "master": true}
+
+// checkGH blocks PRs made or retargeted by hand onto anything but the default
+// branch: merged there, they never reach it. Stacked PRs go through gh stack.
+func checkGH(args []string) Verdict {
+	if len(args) < 2 || args[0] != "pr" || (args[1] != "create" && args[1] != "edit") {
+		return Verdict{}
+	}
+	base, ok := flagValue(args, "--base")
+	if !ok {
+		base, ok = flagValue(args, "-B")
+	}
+	if ok && !trunks[base] {
+		return Verdict{Block: true, Reason: fmt.Sprintf("a PR based on %q would merge there, not into the default branch: stacked PRs go through `gh stack submit`, every other PR targets the default branch", base)}
 	}
 	return Verdict{}
 }

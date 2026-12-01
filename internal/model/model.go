@@ -2,6 +2,7 @@
 package model
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,8 +14,11 @@ type PRStatus string
 const (
 	PRStatusDraft  PRStatus = "draft"
 	PRStatusOpen   PRStatus = "open"
-	PRStatusMerged PRStatus = "merged"
+	PRStatusMerged PRStatus = "merged" // merged into the repo's default branch
 	PRStatusClosed PRStatus = "closed"
+	// PRStatusMergedOffTrunk is a PR merged into another branch: its change
+	// isn't on the default branch, so nothing counts it as done.
+	PRStatusMergedOffTrunk PRStatus = "merged_off_trunk"
 )
 
 // PRStatusFromGitHub maps gh's state ("OPEN", "MERGED", "CLOSED") and draft
@@ -46,10 +50,51 @@ type PR struct {
 	MergeOID string   `json:"merge_oid,omitempty"` // the commit a merge put on the base branch (a squash: its only trace there)
 	Head     string   `json:"head,omitempty"`      // head branch
 	Base     string   `json:"base,omitempty"`      // base branch
+	Trunk    string   `json:"trunk,omitempty"`     // the repo's default branch
 	Stack    int      `json:"stack_pos,omitempty"` // 1 = bottom of a gh stack; 0 = not stacked
 	Checks   []Check  `json:"checks,omitempty"`    // CI checks on the head commit
 
 	Conflicting bool `json:"conflicting,omitempty"` // conflicts with its base (GitHub's mergeable)
+	// Problem is what's wrong with the PR that CI can't tell you (MarkProblems):
+	// it won't reach trunk, or it conflicts. Shown in red wherever PRs are.
+	Problem string `json:"problem,omitempty"`
+}
+
+// OnTrunk sets each PR's Trunk and marks merges into any other branch
+// PRStatusMergedOffTrunk (GitHub calls them merged, but nothing reached
+// trunk), then sets each PR's Problem. prs are one repo's.
+func OnTrunk(prs []PR, trunk string) {
+	for i := range prs {
+		prs[i].Trunk = trunk
+		if prs[i].Status == PRStatusMerged && prs[i].Base != "" && prs[i].Base != trunk {
+			prs[i].Status = PRStatusMergedOffTrunk
+		}
+	}
+	for i := range prs {
+		prs[i].Problem = prs[i].problem(prs)
+	}
+}
+
+// WrongBase reports whether an active PR targets a branch other than trunk
+// that has no active PR of its own: merging it wouldn't reach trunk.
+func (p PR) WrongBase(prs []PR) bool {
+	if !p.Status.IsActive() || p.Trunk == "" || p.Base == "" || p.Base == p.Trunk {
+		return false
+	}
+	return !slices.ContainsFunc(prs, func(q PR) bool { return q.Repo == p.Repo && q.Head == p.Base && q.Status.IsActive() })
+}
+
+// problem is what's wrong with a PR that CI can't tell you, or "".
+func (p PR) problem(prs []PR) string {
+	switch {
+	case p.Status == PRStatusMergedOffTrunk:
+		return "merged into " + p.Base + ", not " + p.Trunk
+	case p.WrongBase(prs):
+		return "targets " + p.Base + " (no open PR), not " + p.Trunk
+	case p.Status.IsActive() && p.Conflicting:
+		return "conflicts with " + p.Base
+	}
+	return ""
 }
 
 // Same reports whether p and o are the same pull request.
@@ -141,8 +186,23 @@ func Conflicts(prs []PR) []string {
 	return repos
 }
 
+// OffTrunk returns the repos with a PR merged into, or targeting, a branch
+// other than trunk that won't get it there.
+func OffTrunk(prs []PR) []string {
+	var repos []string
+	for _, p := range prs {
+		if (p.Status == PRStatusMergedOffTrunk || p.WrongBase(prs)) && !slices.Contains(repos, p.Repo) {
+			repos = append(repos, p.Repo)
+		}
+	}
+	return repos
+}
+
 // prStatusOrder is the display order for PR summaries.
-var prStatusOrder = []PRStatus{PRStatusOpen, PRStatusDraft, PRStatusMerged, PRStatusClosed}
+var prStatusOrder = []PRStatus{PRStatusOpen, PRStatusDraft, PRStatusMerged, PRStatusMergedOffTrunk, PRStatusClosed}
+
+// prStatusLabel is how PRSummary names a status, if not by its value.
+var prStatusLabel = map[PRStatus]string{PRStatusMergedOffTrunk: "merged off trunk"}
 
 // PRSummary counts PRs by status, e.g. "1 open · 2 merged" ("" if none).
 func PRSummary(prs []PR) string {
@@ -153,7 +213,7 @@ func PRSummary(prs []PR) string {
 	var parts []string
 	for _, s := range prStatusOrder {
 		if counts[s] > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", counts[s], s))
+			parts = append(parts, fmt.Sprintf("%d %s", counts[s], cmp.Or(prStatusLabel[s], string(s))))
 		}
 	}
 	return strings.Join(parts, " · ")

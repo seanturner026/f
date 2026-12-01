@@ -252,6 +252,16 @@ func reconcileRepo(ctx context.Context, r Runner, l Layout, name, repo string, p
 	if push {
 		problems = append(problems, publish(ctx, r, wt, name, repo, prs, stack, &res, kept)...)
 	}
+	// Re-record the stack without deleted branches, or, when its only branch
+	// merged, afresh: gh stack keeps it linked to the merged PR and won't
+	// submit new commits ("nothing to submit"). A reset bottom branch under
+	// open PRs stays linked: gh stack then bases the next one on trunk, where
+	// a fresh stack would base it on the empty branch.
+	if (len(stack) > 1 && len(kept) < len(stack)) || (len(stack) == 1 && stack[0].merged != nil) {
+		if err := github.StackReinit(ctx, r, wt, kept); err != nil {
+			problems = append(problems, err.Error())
+		}
+	}
 	res.Action, res.Detail = SyncDone, strings.Join(append(problems, missed...), "; ")
 	return res
 }
@@ -296,11 +306,6 @@ func publish(ctx context.Context, r Runner, wt, name, repo string, prs []model.P
 					res.Branches[i].Retargeted = p.Number
 				}
 			}
-		}
-	}
-	if len(stack) > 1 && len(kept) < len(stack) {
-		if err := github.StackReinit(ctx, r, wt, kept); err != nil {
-			problems = append(problems, err.Error())
 		}
 	}
 	return problems

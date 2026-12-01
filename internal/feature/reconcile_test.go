@@ -400,6 +400,20 @@ func TestReconcileStack(t *testing.T) {
 		}
 	})
 
+	t.Run("only branch merged: stack re-recorded so the next PR goes to trunk", func(t *testing.T) {
+		t.Parallel()
+		for _, push := range []bool{true, false} {
+			f := newSyncFixture(t)
+			f.commit("b.txt", "bottom\n")
+			m1 := f.squash("feat")
+			gh := &ghFake{stack: stack[:1]}
+			wantSummary(t, f.reconcileWith(gh, push, stackPR(1, "feat", "main", model.PRStatusMerged, m1)), "app synced: feat=reset")
+			if got := strings.Join(gh.calls, "|"); !strings.Contains(got, "stack unstack --local|stack init feat") {
+				t.Errorf("push=%v: gh calls = %q, want the stack re-initialized at feat", push, got)
+			}
+		}
+	})
+
 	t.Run("background leaves stacks alone", func(t *testing.T) {
 		t.Parallel()
 		f := newSyncFixture(t)
