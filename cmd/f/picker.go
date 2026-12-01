@@ -136,24 +136,32 @@ func withUnread(s featureStatus, unread bool) (shown featureStatus, read bool) {
 	return s, true
 }
 
-// ciCell is the CI column: merge conflicts first (CI can't help them), then CI.
+// ciCell is the CI column: PRs that won't reach trunk and merge conflicts
+// first (CI can't help them), then CI.
 func ciCell(prs []model.PR) string {
-	conflicts := model.Conflicts(prs)
-	if len(conflicts) == 0 {
-		return model.CISummary(prs)
+	var parts []string
+	if off := model.OffTrunk(prs); len(off) > 0 {
+		parts = append(parts, "off trunk "+strings.Join(off, ", "))
 	}
-	cell := "conflict " + strings.Join(conflicts, ", ")
+	if conflicts := model.Conflicts(prs); len(conflicts) > 0 {
+		parts = append(parts, "conflict "+strings.Join(conflicts, ", "))
+	}
 	if ci := model.CISummary(prs); ci != "" {
-		cell += " · " + ci
+		parts = append(parts, ci)
 	}
-	return cell
+	return strings.Join(parts, " · ")
+}
+
+// prProblems reports whether any PR is off trunk or conflicting.
+func prProblems(prs []model.PR) bool {
+	return len(model.OffTrunk(prs)) > 0 || len(model.Conflicts(prs)) > 0
 }
 
 // attention ranks a row: lower needs you sooner. Failing CI and merge
 // conflicts count as much as the agent asking you something.
 func attention(r pickerRow) int {
 	rank := statusRank[r.status]
-	if state, _ := model.CI(r.prs); state == model.CIFailing || len(model.Conflicts(r.prs)) > 0 {
+	if state, _ := model.CI(r.prs); state == model.CIFailing || prProblems(r.prs) {
 		rank = min(rank, statusRank[statusNeedsYou])
 	}
 	return rank
@@ -401,7 +409,7 @@ func pickerTable(rows []pickerRow) (string, []string) {
 			colPRs:     func(s string) string { return s },
 			colPlan:    dim,
 		}
-		if len(model.Conflicts(r.prs)) > 0 {
+		if prProblems(r.prs) {
 			style[colCI] = red
 		}
 		var b strings.Builder

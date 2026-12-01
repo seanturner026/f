@@ -100,7 +100,7 @@ picker too.
 | `esc` / `ctrl-space` | Close |
 
 Columns: `●` marks the workspace you're in (listed first, with the cursor on it) ·
-FEATURE · AGENT status (or `unread`) · CI of open PRs (`✓`, `⋯ running`, `✗ <repos>`; `conflict <repos>` first when one conflicts with its base, sorted with "needs you") · PRS ·
+FEATURE · AGENT status (or `unread`) · CI of open PRs (`✓`, `⋯ running`, `✗ <repos>`; `off trunk <repos>` and `conflict <repos>` first, sorted with "needs you": see below) · PRS ·
 PLAN (beads steps).
 
 Order: **needs you** (the agent asked something, or CI failing) → **done** (finished,
@@ -114,7 +114,12 @@ redraws every pane.
 `f` starts Claude Code with the `f` mod, statusline and settings from `claude/`
 (`F_CLAUDE_DIR` overrides `~/.claude/f`). It starts in auto mode, and the
 feature's `CLAUDE.md` imports its AGENTS.md and each repo's instructions.
-The statusline shows the feature's PRs with CI, and `conflicts` on one that conflicts with its base (GitHub's `mergeable`; it can take a refresh to appear after main moves).
+The statusline shows the feature's PRs with CI, and in red what CI can't tell you:
+- `merged into <branch>, not main`: GitHub merged it, but into another branch, so its change isn't on main. It doesn't count as merged anywhere (PR counts, beads steps).
+- `targets <branch> (no open PR), not main`: merging it wouldn't reach main either.
+- `conflicts with <base>` (GitHub's `mergeable`; it can take a refresh to appear after main moves).
+
+f lists every PR of the feature: its gh stack's, plus any from a branch named after it (`<feature>` or `<feature>-<topic>`) opened outside the stack. `/fci` sends all of these problems to the agent with the failing checks.
 
 `/fprs`, `/fprc` and `/fplan` run at once, even mid-turn; the rest wait for the turn
 to end. `/fci`, `/fsr` and `/fprr` send a message to the agent; the rest never reach
@@ -200,6 +205,8 @@ nvim comments are saved in
   nothing silently disappears.
 
 ## Guard
+
+The agent can't open or retarget a PR onto anything but `main`/`master` (`gh pr create`/`gh pr edit --base`): stacked PRs go through `gh stack submit`.
 
 The agent can't use admin AWS profiles or production kube contexts. At start it gets
 filtered copies of `~/.aws/config`, `~/.aws/credentials`, and the kubeconfig

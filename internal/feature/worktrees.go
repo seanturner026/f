@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -57,14 +59,18 @@ func AddRepo(ctx context.Context, r Runner, l Layout, name, repo string) (result
 	return AddedNewBranch, base, nil
 }
 
-// PRs looks up PRs in every repo, concurrently: the repo's gh stack if it's on
-// one, otherwise PRs for the feature branch; a NoStack repo's, per branch of its local chain.
+// PRs looks up every PR of the feature in each repo, concurrently: the repo's
+// gh stack if it's on one, otherwise PRs for the feature branch (a NoStack
+// repo's, per branch of its local chain), plus PRs from any branch named after
+// the feature that the stack doesn't know. Merges into anything but the repo's
+// default branch are PRStatusMergedOffTrunk (model.OnTrunk).
 // Per-repo lookup failures are returned in errs, keyed by repo.
 func PRs(ctx context.Context, r Runner, l Layout, name string) (prs []model.PR, errs map[string]error, err error) {
 	repos, err := Repos(l, name)
 	if err != nil {
 		return nil, nil, err
 	}
+	owns := branchOwner(List(l), name)
 	results := make([][]model.PR, len(repos))
 	failures := make([]error, len(repos))
 	var wg sync.WaitGroup
@@ -73,15 +79,26 @@ func PRs(ctx context.Context, r Runner, l Layout, name string) (prs []model.PR, 
 		go func() {
 			defer wg.Done()
 			dir := RepoDir(l, name, repo)
+			named := make(chan []model.PR, 1)
+			go func() {
+				prs, _ := github.NamedPRs(ctx, r, dir, repo, owns) // best effort: extras only
+				named <- prs
+			}()
 			if l.Stacked(repo) {
 				results[i], failures[i] = github.RepoPRs(ctx, r, dir, repo, name)
-				return
+			} else {
+				branches, err := github.StackBranches(ctx, r, dir)
+				if err != nil || len(branches) == 0 {
+					branches = []string{name}
+				}
+				results[i], failures[i] = github.BranchPRs(ctx, r, dir, repo, branches)
 			}
-			branches, err := github.StackBranches(ctx, r, dir)
-			if err != nil || len(branches) == 0 {
-				branches = []string{name}
+			for _, p := range <-named {
+				if failures[i] == nil && !slices.ContainsFunc(results[i], p.Same) {
+					results[i] = append(results[i], p)
+				}
 			}
-			results[i], failures[i] = github.BranchPRs(ctx, r, dir, repo, branches)
+			model.OnTrunk(results[i], git.DefaultBranch(ctx, r, dir))
 		}()
 	}
 	wg.Wait()
@@ -93,6 +110,23 @@ func PRs(ctx context.Context, r Runner, l Layout, name string) (prs []model.PR, 
 		prs = append(prs, results[i]...)
 	}
 	return prs, errs, nil
+}
+
+// branchOwner reports whether a branch is feature name's: name or
+// name-<topic>, unless a longer feature name (name-foundry) claims it.
+func branchOwner(features []string, name string) func(string) bool {
+	of := func(f, branch string) bool { return branch == f || strings.HasPrefix(branch, f+"-") }
+	return func(branch string) bool {
+		if !of(name, branch) {
+			return false
+		}
+		for _, f := range features {
+			if len(f) > len(name) && of(f, branch) {
+				return false
+			}
+		}
+		return true
+	}
 }
 
 func hasMergedPR(prs []model.PR, repo string) bool {

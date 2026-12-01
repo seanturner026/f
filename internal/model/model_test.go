@@ -292,3 +292,35 @@ func TestPlanTreeShowsWhatsLeft(t *testing.T) {
 		t.Errorf("all closed: got %q", got)
 	}
 }
+
+func TestOnTrunk(t *testing.T) {
+	prs := []model.PR{
+		{Repo: "a", Number: 1, Status: model.PRStatusMerged, Head: "feat", Base: "main"},
+		{Repo: "a", Number: 2, Status: model.PRStatusMerged, Head: "feat-x", Base: "feat"},
+		{Repo: "a", Number: 3, Status: model.PRStatusOpen, Head: "feat-y", Base: "feat"},
+		{Repo: "a", Number: 4, Status: model.PRStatusOpen, Head: "feat-z", Base: "feat-y"},
+		{Repo: "a", Number: 5, Status: model.PRStatusOpen, Head: "feat-w", Base: "main", Conflicting: true},
+	}
+	model.OnTrunk(prs, "main")
+	want := []struct {
+		status  model.PRStatus
+		problem string
+	}{
+		{model.PRStatusMerged, ""},
+		{model.PRStatusMergedOffTrunk, "merged into feat, not main"},
+		{model.PRStatusOpen, "targets feat (no open PR), not main"},
+		{model.PRStatusOpen, ""}, // stacked on #3, which is open
+		{model.PRStatusOpen, "conflicts with main"},
+	}
+	for i, w := range want {
+		if prs[i].Status != w.status || prs[i].Problem != w.problem {
+			t.Errorf("#%d: status %q problem %q, want %q %q", prs[i].Number, prs[i].Status, prs[i].Problem, w.status, w.problem)
+		}
+	}
+	if got := model.OffTrunk(prs); len(got) != 1 || got[0] != "a" {
+		t.Errorf("OffTrunk = %v, want [a]", got)
+	}
+	if got := model.PRSummary(prs); got != "3 open · 1 merged · 1 merged off trunk" {
+		t.Errorf("PRSummary = %q", got)
+	}
+}

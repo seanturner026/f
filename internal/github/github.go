@@ -137,6 +137,26 @@ func ListPRs(ctx context.Context, r Runner, dir, repo, branch string) ([]model.P
 	return prs, nil
 }
 
+// NamedPRs returns your recent PRs (any state) whose head branch owns says is
+// the feature's: ones opened outside its stack.
+func NamedPRs(ctx context.Context, r Runner, dir, repo string, owns func(branch string) bool) ([]model.PR, error) {
+	out, err := r.Run(ctx, dir, "gh", "pr", "list", "--author", "@me", "--state", "all", "--limit", "100", "--json", prFields)
+	if err != nil {
+		return nil, fmt.Errorf("list PRs: %w", err)
+	}
+	var raw []ghPR
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
+		return nil, fmt.Errorf("list PRs: decode: %w", err)
+	}
+	var prs []model.PR
+	for _, p := range raw {
+		if owns(p.HeadRefName) {
+			prs = append(prs, p.toModel(repo, 0))
+		}
+	}
+	return prs, nil
+}
+
 // BranchPRs returns the PRs whose head is one of branches (bottom first, as a
 // local gh stack lists them), with Stack set to the branch's position when
 // there are several: a chain of PRs that each target the default branch.
@@ -231,20 +251,33 @@ func StackPRs(ctx context.Context, r Runner, dir, repo string) ([]model.PR, erro
 	return prs, nil
 }
 
-// PRStatus looks up one PR's status by URL (any repo).
+// PRStatus looks up one PR's status by URL (any repo); a merge into anything
+// but the repo's default branch is PRStatusMergedOffTrunk.
 func PRStatus(ctx context.Context, r Runner, dir, url string) (model.PRStatus, error) {
-	out, err := r.Run(ctx, dir, "gh", "pr", "view", url, "--json", "state,isDraft")
+	out, err := r.Run(ctx, dir, "gh", "pr", "view", url, "--json", "state,isDraft,baseRefName")
 	if err != nil {
 		return "", fmt.Errorf("view %s: %w", url, err)
 	}
 	var p struct {
 		State   string `json:"state"`
 		IsDraft bool   `json:"isDraft"`
+		Base    string `json:"baseRefName"`
 	}
 	if err := json.Unmarshal([]byte(out), &p); err != nil {
 		return "", fmt.Errorf("view %s: decode: %w", url, err)
 	}
-	return model.PRStatusFromGitHub(p.State, p.IsDraft), nil
+	status := model.PRStatusFromGitHub(p.State, p.IsDraft)
+	if status != model.PRStatusMerged {
+		return status, nil
+	}
+	repo, _, _ := strings.Cut(strings.TrimPrefix(url, "https://github.com/"), "/pull/")
+	trunk, err := r.Run(ctx, dir, "gh", "repo", "view", repo, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name")
+	if err != nil {
+		return "", fmt.Errorf("default branch of %s: %w", repo, err) // unsure: not merged
+	}
+	prs := []model.PR{{Status: status, Base: p.Base}}
+	model.OnTrunk(prs, strings.TrimSpace(trunk))
+	return prs[0].Status, nil
 }
 
 // RepoPRs returns the repo's stack PRs if dir is on a gh stack, otherwise the
