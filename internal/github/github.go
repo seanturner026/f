@@ -138,21 +138,36 @@ func ListPRs(ctx context.Context, r Runner, dir, repo, branch string) ([]model.P
 }
 
 // NamedPRs returns your recent PRs (any state) whose head branch owns says is
-// the feature's: ones opened outside its stack.
-func NamedPRs(ctx context.Context, r Runner, dir, repo string, owns func(branch string) bool) ([]model.PR, error) {
-	out, err := r.Run(ctx, dir, "gh", "pr", "list", "--author", "@me", "--state", "all", "--limit", "100", "--json", prFields)
+// the feature's and that known doesn't have: ones opened outside its stack.
+// It lists numbers and branches only (all fields for 100 PRs is too big a
+// query for GitHub on a busy repo), then views the few it keeps.
+func NamedPRs(ctx context.Context, r Runner, dir, repo string, owns func(branch string) bool, known []model.PR) ([]model.PR, error) {
+	out, err := r.Run(ctx, dir, "gh", "pr", "list", "--author", "@me", "--state", "all", "--limit", "100", "--json", "number,url,headRefName")
 	if err != nil {
-		return nil, fmt.Errorf("list PRs: %w", err)
+		return nil, fmt.Errorf("list your PRs: %w", err)
 	}
-	var raw []ghPR
-	if err := json.Unmarshal([]byte(out), &raw); err != nil {
-		return nil, fmt.Errorf("list PRs: decode: %w", err)
+	var listed []struct {
+		Number int    `json:"number"`
+		URL    string `json:"url"`
+		Head   string `json:"headRefName"`
+	}
+	if err := json.Unmarshal([]byte(out), &listed); err != nil {
+		return nil, fmt.Errorf("list your PRs: decode: %w", err)
 	}
 	var prs []model.PR
-	for _, p := range raw {
-		if owns(p.HeadRefName) {
-			prs = append(prs, p.toModel(repo, 0))
+	for _, l := range listed {
+		if !owns(l.Head) || slices.ContainsFunc(known, func(p model.PR) bool { return p.Number == l.Number }) {
+			continue
 		}
+		out, err := r.Run(ctx, dir, "gh", "pr", "view", l.URL, "--json", prFields)
+		if err != nil {
+			return prs, fmt.Errorf("view %s: %w", l.URL, err)
+		}
+		var p ghPR
+		if err := json.Unmarshal([]byte(out), &p); err != nil {
+			return prs, fmt.Errorf("view %s: decode: %w", l.URL, err)
+		}
+		prs = append(prs, p.toModel(repo, 0))
 	}
 	return prs, nil
 }

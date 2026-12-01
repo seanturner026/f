@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 
@@ -71,6 +70,7 @@ func PRs(ctx context.Context, r Runner, l Layout, name string) (prs []model.PR, 
 		return nil, nil, err
 	}
 	owns := branchOwner(List(l), name)
+	saved, _ := LoadState(l, name)
 	results := make([][]model.PR, len(repos))
 	failures := make([]error, len(repos))
 	var wg sync.WaitGroup
@@ -79,11 +79,6 @@ func PRs(ctx context.Context, r Runner, l Layout, name string) (prs []model.PR, 
 		go func() {
 			defer wg.Done()
 			dir := RepoDir(l, name, repo)
-			named := make(chan []model.PR, 1)
-			go func() {
-				prs, _ := github.NamedPRs(ctx, r, dir, repo, owns) // best effort: extras only
-				named <- prs
-			}()
 			if l.Stacked(repo) {
 				results[i], failures[i] = github.RepoPRs(ctx, r, dir, repo, name)
 			} else {
@@ -93,10 +88,16 @@ func PRs(ctx context.Context, r Runner, l Layout, name string) (prs []model.PR, 
 				}
 				results[i], failures[i] = github.BranchPRs(ctx, r, dir, repo, branches)
 			}
-			for _, p := range <-named {
-				if failures[i] == nil && !slices.ContainsFunc(results[i], p.Same) {
-					results[i] = append(results[i], p)
+			if failures[i] == nil {
+				// Merged and closed PRs don't change: keep saved ones, look up the rest.
+				known := results[i]
+				for _, p := range saved.AllPRs() {
+					if p.Repo == repo && !p.Status.IsActive() && owns(p.Head) && !containsPR(known, p) {
+						known = append(known, p)
+					}
 				}
+				extra, err := github.NamedPRs(ctx, r, dir, repo, owns, known)
+				results[i], failures[i] = append(known, extra...), err
 			}
 			trunk := git.DefaultBranch(ctx, r, dir)
 			model.OnTrunk(results[i], trunk, func(oid string) bool { return git.Landed(ctx, r, dir, oid, "origin/"+trunk) })
@@ -111,6 +112,15 @@ func PRs(ctx context.Context, r Runner, l Layout, name string) (prs []model.PR, 
 		prs = append(prs, results[i]...)
 	}
 	return prs, errs, nil
+}
+
+func containsPR(prs []model.PR, p model.PR) bool {
+	for _, q := range prs {
+		if q.Same(p) {
+			return true
+		}
+	}
+	return false
 }
 
 // branchOwner reports whether a branch is feature name's: name or
