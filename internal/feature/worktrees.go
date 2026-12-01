@@ -98,7 +98,8 @@ func PRs(ctx context.Context, r Runner, l Layout, name string) (prs []model.PR, 
 					results[i] = append(results[i], p)
 				}
 			}
-			model.OnTrunk(results[i], git.DefaultBranch(ctx, r, dir))
+			trunk := git.DefaultBranch(ctx, r, dir)
+			model.OnTrunk(results[i], trunk, func(oid string) bool { return git.Landed(ctx, r, dir, oid, "origin/"+trunk) })
 		}()
 	}
 	wg.Wait()

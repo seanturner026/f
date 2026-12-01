@@ -276,7 +276,7 @@ func PRStatus(ctx context.Context, r Runner, dir, url string) (model.PRStatus, e
 		return "", fmt.Errorf("default branch of %s: %w", repo, err) // unsure: not merged
 	}
 	prs := []model.PR{{Status: status, Base: p.Base}}
-	model.OnTrunk(prs, strings.TrimSpace(trunk))
+	model.OnTrunk(prs, strings.TrimSpace(trunk), nil)
 	return prs[0].Status, nil
 }
 

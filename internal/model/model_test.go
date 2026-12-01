@@ -300,8 +300,9 @@ func TestOnTrunk(t *testing.T) {
 		{Repo: "a", Number: 3, Status: model.PRStatusOpen, Head: "feat-y", Base: "feat"},
 		{Repo: "a", Number: 4, Status: model.PRStatusOpen, Head: "feat-z", Base: "feat-y"},
 		{Repo: "a", Number: 5, Status: model.PRStatusOpen, Head: "feat-w", Base: "main", Conflicting: true},
+		{Repo: "a", Number: 6, Status: model.PRStatusMerged, Head: "feat-v", Base: "feat", MergeOID: "landed"},
 	}
-	model.OnTrunk(prs, "main")
+	model.OnTrunk(prs, "main", func(oid string) bool { return oid == "landed" })
 	want := []struct {
 		status  model.PRStatus
 		problem string
@@ -311,6 +312,7 @@ func TestOnTrunk(t *testing.T) {
 		{model.PRStatusOpen, "targets feat (no open PR), not main"},
 		{model.PRStatusOpen, ""}, // stacked on #3, which is open
 		{model.PRStatusOpen, "conflicts with main"},
+		{model.PRStatusMerged, ""}, // merged into feat, but its change reached main
 	}
 	for i, w := range want {
 		if prs[i].Status != w.status || prs[i].Problem != w.problem {
@@ -320,7 +322,7 @@ func TestOnTrunk(t *testing.T) {
 	if got := model.OffTrunk(prs); len(got) != 1 || got[0] != "a" {
 		t.Errorf("OffTrunk = %v, want [a]", got)
 	}
-	if got := model.PRSummary(prs); got != "3 open · 1 merged · 1 merged off trunk" {
+	if got := model.PRSummary(prs); got != "3 open · 2 merged · 1 merged off trunk" {
 		t.Errorf("PRSummary = %q", got)
 	}
 }
