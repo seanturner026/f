@@ -1,5 +1,4 @@
 {
   "env": { "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1" },
-  "statusLine": { "type": "command", "command": "\"${F_CLAUDE_DIR:-$HOME/.claude/f}/statusline.sh\"", "refreshInterval": 120 },
-  "fileSuggestion": { "type": "command", "command": "\"${F_CLAUDE_DIR:-$HOME/.claude/f}/file-suggestion.sh\"" }
+  "statusLine": { "type": "command", "command": "\"${F_CLAUDE_DIR:-$HOME/.claude/f}/statusline.sh\"", "refreshInterval": 120 }
 }
