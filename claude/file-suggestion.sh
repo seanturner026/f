@@ -1,7 +1,8 @@
 #!/bin/bash
-# @ file suggestions for Claude Code (fileSuggestion): only the feature's
-# worktrees (or the git repo you're in), files the branch changed first,
-# fuzzy-matched on what you typed. Prints at most 15 paths.
+# @ file suggestions for Claude Code (fileSuggestion in ~/.claude/settings.json):
+# in an f feature, only its worktrees; in a git repo, its files; elsewhere,
+# files under the directory. Files the branch changed first, fuzzy-matched on
+# what you typed. Prints at most 15 paths.
 query=$(jq -r '.query // ""')
 root=${CLAUDE_PROJECT_DIR:-$PWD}
 cd "$root" || exit 0
@@ -23,7 +24,11 @@ if [ -z "$(find "$cache" -mtime -15s 2>/dev/null)" ]; then
     else
       for d in */; do [ -e "$d.git" ] && list "${d%/}" "$d"; done
     fi
-  } | awk '!seen[$0]++' >"$cache.$$" && mv "$cache.$$" "$cache"
+  } | awk '!seen[$0]++' >"$cache.$$"
+  if [ ! -s "$cache.$$" ]; then # not git: plain files, hidden ones skipped, capped
+    find . -maxdepth 6 -type f -not -path '*/.*' 2>/dev/null | sed 's|^\./||' | head -50000 >"$cache.$$"
+  fi
+  mv "$cache.$$" "$cache"
 fi
 
 if [ -z "$query" ]; then
