@@ -145,9 +145,9 @@ Herdr's busy/idle marks need `herdr integration install claude`. Herdr plays its
 
 Each repo tab runs `f review <repo>`: tuicr on the whole feature (committed and
 uncommitted), refreshed as the agent edits. A tab you aren't looking at is paused
-(no CPU) and catches up when you switch to it. It restarts by itself when HEAD or
-main moves; a hidden tab does so when the agent's turn ends, so it's ready when you
-switch to it. It waits ("no changes yet") until there's something to show.
+(no CPU) and catches up when you switch to it. It restarts by itself when HEAD
+moves (a commit, rebase or checkout; main moving doesn't change the diff); a hidden
+tab does so when the agent's turn ends, so it's ready when you switch to it. It waits ("no changes yet") until there's something to show.
 
 | Key | Does |
 |---|---|
@@ -157,7 +157,7 @@ switch to it. It waits ("no changes yet") until there's something to show.
 | `e` | Open the file in your editor |
 | `:diff` / `:set wrap!` | Side-by-side ↔ unified / line wrap |
 | `?` | All tuicr keys |
-| `:q` | Pick another view: whole feature · **last turn** (just the agent's latest turn; follows each new one) · each open PR of the stack (`n/N`; the checked-out one is live) · all the agent's turns (choose one or more in tuicr's commit list) · leave |
+| `:q` | Quit to the shell (`f review <repo>` starts it again) |
 
 Send comments with `/fsr [text]` in chat (or `f comment send`).
 
@@ -247,7 +247,6 @@ the real files, are blocked with a reason.
 | Bash says "guard not set up" | `f creds` in a shell shows the error; fix, then restart the chat tab |
 | A command is blocked by guard | Read the reason; it's intended. Run it yourself if you really mean it |
 | `<leader>ps` failed | No agent in that feature; comments are kept and the message is on your clipboard |
-| No "agent turns" view | Turns are recorded from runs that changed code in that repo, from now on |
 | Repo tab says "no changes to review yet" | Nothing to diff yet; it checks every 3s while you're looking and opens tuicr once there is |
 | Picker status looks stale | Agent status is live from Herdr; PRs and CI refresh every 30 min (launchd), after each agent turn, and in the prs tab; `f prs -r` forces |
 | Mod changes not active | Claude Code reloads the `f` mod on save (`/reload-plugins` forces) |

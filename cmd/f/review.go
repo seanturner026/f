@@ -1,14 +1,12 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,7 +16,6 @@ import (
 	"github.com/seanturner026/f/internal/feature"
 	"github.com/seanturner026/f/internal/git"
 	"github.com/seanturner026/f/internal/herdr"
-	"github.com/seanturner026/f/internal/model"
 )
 
 // reviewView is one thing a review tab can show, as tuicr's range arguments.
@@ -47,9 +44,9 @@ const reviewPoll = 3 * time.Second
 // paused, so it has loaded by the time you look.
 const reviewWarmup = 3 * time.Second
 
-// review runs tuicr for one repo in its Herdr tab: the whole feature first;
-// quitting tuicr offers each open PR of the stack and the agent's turns. tuicr
-// is paused while its tab isn't on screen, so idle tabs cost nothing.
+// review runs tuicr on the whole feature (committed and uncommitted) for one
+// repo in its Herdr tab, until you quit it. tuicr is paused while its tab
+// isn't on screen, so idle tabs cost nothing.
 func review(ctx context.Context, d deps, repo string) error {
 	name, err := resolve(d, "")
 	if err != nil {
@@ -60,7 +57,7 @@ func review(ctx context.Context, d deps, repo string) error {
 	}
 	dir := feature.RepoDir(d.layout, name, repo)
 	vis := watchVisibility(ctx)
-	view := reviewViews(ctx, d, name, repo, dir)[0]
+	view := featureView(ctx, d, dir)
 	for ctx.Err() == nil {
 		if _, err := os.Stat(dir); err != nil {
 			waitScreen(ctx, vis, repo+": f is still setting up this worktree.")
@@ -72,80 +69,18 @@ func review(ctx context.Context, d deps, repo string) error {
 		case reviewNoChanges:
 			waitForChanges(ctx, d, dir, view, vis, repo+": no changes to review yet. This tab opens the review once there are.")
 		case reviewQuit:
-			next, ok, err := pickReviewView(reviewViews(ctx, d, name, repo, dir), view)
-			if err != nil || !ok {
-				return err // no view picked: back to the shell
-			}
-			view = next
+			return nil // back to the shell
 		}
 	}
 	return ctx.Err()
 }
 
-// reviewViews lists the views of repo: the whole feature, each open PR of
-// its stack (bottom first), and the agent's turns once there are any.
-func reviewViews(ctx context.Context, d deps, name, repo, dir string) []reviewView {
+// featureView is the whole feature: committed since the branch left the
+// default branch, plus the work tree. It restarts when HEAD moves: the range's
+// start is the merge base, which only changes with HEAD (main moving doesn't).
+func featureView(ctx context.Context, d deps, dir string) reviewView {
 	base := "origin/" + git.DefaultBranch(ctx, d.run, dir)
-	views := []reviewView{{title: "whole feature (vs " + base + ")", args: []string{"-r", base + "...HEAD", "-w"}, live: true, follow: []string{base, "HEAD"}}}
-	if feature.TurnsRange(ctx, d.run, dir) != "" {
-		views = append(views, reviewView{title: "last turn (follows new turns)",
-			args: []string{"-r", feature.TurnsRef + "~1.." + feature.TurnsRef}, follow: []string{feature.TurnsRef}})
-	}
-	state, _ := feature.LoadState(d.layout, name)
-	var prs []model.PR
-	for _, p := range state.PRs {
-		if p.Repo == repo && p.Status.IsActive() && p.Head != "" && p.Base != "" {
-			prs = append(prs, p)
-		}
-	}
-	slices.SortFunc(prs, func(a, b model.PR) int { return cmp.Or(cmp.Compare(a.Stack, b.Stack), cmp.Compare(a.Number, b.Number)) })
-	current := git.CurrentBranch(ctx, d.run, dir)
-	ref := func(branch string) string {
-		if git.RevParse(ctx, d.run, dir, "refs/heads/"+branch) != "" {
-			return branch
-		}
-		return "origin/" + branch
-	}
-	for i, p := range prs {
-		v := reviewView{title: fmt.Sprintf("%d/%d #%d %s", i+1, len(prs), p.Number, p.Title)}
-		if p.Head == current {
-			v.title += "  (checked out, live)"
-			v.args, v.live, v.follow = []string{"-r", ref(p.Base) + "...HEAD", "-w"}, true, []string{ref(p.Base), "HEAD"}
-		} else {
-			v.args = []string{"-r", ref(p.Base) + "..." + ref(p.Head)}
-		}
-		views = append(views, v)
-	}
-	if turns := feature.TurnsRange(ctx, d.run, dir); turns != "" {
-		views = append(views, reviewView{title: "agent turns (pick one or more in tuicr's commit list)", args: []string{"-r", turns}})
-	}
-	return views
-}
-
-// pickReviewView asks which view to open next (fzf); ok is false to leave.
-func pickReviewView(views []reviewView, current reviewView) (reviewView, bool, error) {
-	lines := make([]string, 0, len(views)+1)
-	for i, v := range views {
-		mark := "  "
-		if slices.Equal(v.args, current.args) {
-			mark = "● "
-		}
-		lines = append(lines, fmt.Sprintf("%d\t%s%s", i, mark, v.title))
-	}
-	lines = append(lines, "-1\t  leave the review (shell)")
-	out, err := runFzf(lines, "--delimiter=\t", "--with-nth=2..", "--prompt=review> ", "--header=⏎ open · esc back to "+current.title)
-	if err != nil {
-		return reviewView{}, false, err
-	}
-	if len(out) == 0 {
-		return current, true, nil // esc: the same view again
-	}
-	var i int
-	fmt.Sscan(strings.SplitN(out[0], "\t", 2)[0], &i)
-	if i < 0 || i >= len(views) {
-		return reviewView{}, false, nil
-	}
-	return views[i], true, nil
+	return reviewView{title: "whole feature (vs " + base + ")", args: []string{"-r", base + "...HEAD", "-w"}, live: true, follow: []string{"HEAD"}}
 }
 
 // runTuicr runs tuicr on view until you quit it, there's nothing to review, or

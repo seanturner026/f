@@ -245,8 +245,4 @@ func TestTurns(t *testing.T) {
 	if got := git("diff", "--name-only", feature.TurnsRef+"~2^", feature.TurnsRef+"~2"); got != "a.txt" {
 		t.Errorf("first turn changed %q, want only a.txt", got)
 	}
-	rng := feature.TurnsRange(ctx, r, wt)
-	if got := git("rev-list", "--count", rng); got != "3" {
-		t.Errorf("TurnsRange %q has %s commits, want 3 (the base is excluded)", rng, got)
-	}
 }

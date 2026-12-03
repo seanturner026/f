@@ -151,12 +151,3 @@ func turnTitle(prompt string) string {
 	}
 	return line
 }
-
-// TurnsRange is the tuicr/git range of every recorded turn in wt ("" if none).
-func TurnsRange(ctx context.Context, r Runner, wt string) string {
-	root, err := r.Run(ctx, wt, "git", "rev-list", "--max-parents=0", TurnsRef)
-	if err != nil || root == "" {
-		return ""
-	}
-	return strings.Fields(root)[0] + ".." + TurnsRef
-}
