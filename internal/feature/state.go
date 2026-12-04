@@ -147,7 +147,7 @@ var ErrBusy = errors.New("another f is syncing or snapshotting this feature")
 // lockFile takes an exclusive lock on path (flock: released if the process
 // dies). Without wait it returns ErrBusy instead of waiting for another holder.
 func lockFile(path string, wait bool) (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := contextDir(path); err != nil {
 		return nil, fmt.Errorf("lock %s: %w", filepath.Base(path), err)
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
@@ -168,6 +168,20 @@ func lockFile(path string, wait bool) (func(), error) {
 	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
 }
 
+// ErrRemoved means the feature's directory is gone (removed to the trash).
+var ErrRemoved = errors.New("feature removed")
+
+// contextDir makes the .context directory of path (a file in it), but only in
+// a feature directory that exists: a write racing feature.Remove (an agent's
+// last hook, a sync) must not bring the removed feature back.
+func contextDir(path string) error {
+	ctx := filepath.Dir(path)
+	if _, err := os.Stat(filepath.Dir(ctx)); err != nil {
+		return ErrRemoved
+	}
+	return os.MkdirAll(ctx, 0o755)
+}
+
 // LockWork serializes git work on the feature's worktrees (sync, checkpoints):
 // two at once would move branches under each other. Without wait it returns
 // ErrBusy if another f holds it.
@@ -186,7 +200,7 @@ func SaveState(l Layout, name string, s State) error {
 
 // writeJSON writes v as indented JSON to path atomically (temp file + rename).
 func writeJSON(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := contextDir(path); err != nil {
 		return err
 	}
 	raw, err := json.MarshalIndent(v, "", "  ")
