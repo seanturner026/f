@@ -601,7 +601,12 @@ func printPRs(d deps, name string, list []model.PR, errs map[string]error) {
 			} else if p.Status.IsActive() && p.Conflicting {
 				conflict = red(" conflicts with " + p.Base) // cached before Problem existed
 			}
-			fmt.Printf("  %s#%d %-7s %s%s\n  %s       %s\n", indent, p.Number, p.Status, p.Title, conflict, strings.Repeat(" ", utf8.RuneCountInString(indent)), dim(p.URL))
+			status := string(p.Status)
+			if p.Pending() {
+				status = "merged" // into a branch whose open PR carries it on
+				conflict = dim(" (into " + p.Base + ", on its way via that PR)")
+			}
+			fmt.Printf("  %s#%d %-7s %s%s\n  %s       %s\n", indent, p.Number, status, p.Title, conflict, strings.Repeat(" ", utf8.RuneCountInString(indent)), dim(p.URL))
 		}
 	}
 }
