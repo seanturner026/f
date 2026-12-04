@@ -120,11 +120,22 @@ func List(l Layout) []string {
 	entries, _ := os.ReadDir(l.Features)
 	var names []string
 	for _, e := range entries {
-		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") { // .trash: removed features
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") && !leftover(filepath.Join(l.Features, e.Name())) { // .trash: removed features
 			names = append(names, e.Name())
 		}
 	}
 	return names
+}
+
+// leftover reports whether dir holds nothing but a .context without
+// feature.json: what a write that raced a removal used to leave behind.
+func leftover(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != ContextDir {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(dir, ContextDir, "feature.json"))
+	return err != nil
 }
 
 // gitDirs lists subdirectories of dir that are git checkouts, sorted.
