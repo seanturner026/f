@@ -301,6 +301,7 @@ func TestOnTrunk(t *testing.T) {
 		{Repo: "a", Number: 4, Status: model.PRStatusOpen, Head: "feat-z", Base: "feat-y"},
 		{Repo: "a", Number: 5, Status: model.PRStatusOpen, Head: "feat-w", Base: "main", Conflicting: true},
 		{Repo: "a", Number: 6, Status: model.PRStatusMerged, Head: "feat-v", Base: "feat", MergeOID: "landed"},
+		{Repo: "a", Number: 7, Status: model.PRStatusMerged, Head: "feat-u", Base: "feat-y"},
 	}
 	model.OnTrunk(prs, "main", func(oid string) bool { return oid == "landed" })
 	want := []struct {
@@ -312,7 +313,8 @@ func TestOnTrunk(t *testing.T) {
 		{model.PRStatusOpen, "targets feat (no open PR), not main"},
 		{model.PRStatusOpen, ""}, // stacked on #3, which is open
 		{model.PRStatusOpen, "conflicts with main"},
-		{model.PRStatusMerged, ""}, // merged into feat, but its change reached main
+		{model.PRStatusMerged, ""},         // merged into feat, but its change reached main
+		{model.PRStatusMergedOffTrunk, ""}, // merged into feat-y, whose open #3 carries it
 	}
 	for i, w := range want {
 		if prs[i].Status != w.status || prs[i].Problem != w.problem {

@@ -83,7 +83,7 @@ func sendCIFix(ctx context.Context, d deps, name string) (int, error) {
 func collectFailures(prs []model.PR) []*ciFailure {
 	var out []*ciFailure
 	for _, p := range prs {
-		if p.Status == model.PRStatusMergedOffTrunk {
+		if p.Status == model.PRStatusMergedOffTrunk && !p.Pending() {
 			out = append(out, &ciFailure{pr: p, problem: p.Problem})
 			continue
 		}

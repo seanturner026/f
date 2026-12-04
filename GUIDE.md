@@ -115,7 +115,7 @@ redraws every pane.
 (`F_CLAUDE_DIR` overrides `~/.claude/f`). It starts in auto mode, and the
 feature's `CLAUDE.md` imports its AGENTS.md and each repo's instructions.
 The statusline shows the feature's PRs with CI, and in red what CI can't tell you:
-- `merged into <branch>, not main`: GitHub merged it into another branch, and its change hasn't reached main since (a later PR that carries it clears this). It doesn't count as merged anywhere (PR counts, beads steps).
+- `merged into <branch>, not main`: GitHub merged it into another branch, and its change hasn't reached main since (a later PR that carries it clears this). A PR merged into a branch whose own PR is still open isn't flagged: that PR takes it to main. It doesn't count as merged anywhere (PR counts, beads steps).
 - `targets <branch> (no open PR), not main`: merging it wouldn't reach main either.
 - `conflicts with <base>` (GitHub's `mergeable`; it can take a refresh to appear after main moves).
 

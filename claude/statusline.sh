@@ -35,7 +35,7 @@ prs=$(cd "$root" && f prs --json 2>/dev/null | jq -r '
       elif ($s | index("pending")) then " " + c("36"; "⋯")
       elif ($s | length) > 0 then " " + c("32"; "✓") else "" end;
   (.prs // []) as $all
-  | ([$all[] | select(.status == "open" or .status == "draft" or .status == "merged_off_trunk")
+  | ([$all[] | select(.status == "open" or .status == "draft" or (.status == "merged_off_trunk" and .problem))
       | "\(.repo) #\(.number) "
         + (if .status == "open" then c("36"; "open") elif .status == "draft" then c("2"; "draft") else "" end) + ci
         + (if .problem then " " + c("31"; .problem) elif .conflicting then " " + c("31"; "conflicts") else "" end)]

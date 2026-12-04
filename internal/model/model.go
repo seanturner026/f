@@ -79,16 +79,23 @@ func OnTrunk(prs []PR, trunk string, landed func(mergeOID string) bool) {
 // WrongBase reports whether an active PR targets a branch other than trunk
 // that has no active PR of its own: merging it wouldn't reach trunk.
 func (p PR) WrongBase(prs []PR) bool {
-	if !p.Status.IsActive() || p.Trunk == "" || p.Base == "" || p.Base == p.Trunk {
-		return false
-	}
-	return !slices.ContainsFunc(prs, func(q PR) bool { return q.Repo == p.Repo && q.Head == p.Base && q.Status.IsActive() })
+	return p.Status.IsActive() && p.Trunk != "" && p.Base != "" && p.Base != p.Trunk && !p.carried(prs)
 }
+
+// carried reports whether p's base branch has an active PR of its own, which
+// takes p's change on toward trunk.
+func (p PR) carried(prs []PR) bool {
+	return slices.ContainsFunc(prs, func(q PR) bool { return q.Repo == p.Repo && q.Head == p.Base && q.Status.IsActive() })
+}
+
+// Pending reports whether p merged into a branch whose open PR will take its
+// change to trunk: nothing to show, and not merged yet either.
+func (p PR) Pending() bool { return p.Status == PRStatusMergedOffTrunk && p.Problem == "" }
 
 // problem is what's wrong with a PR that CI can't tell you, or "".
 func (p PR) problem(prs []PR) string {
 	switch {
-	case p.Status == PRStatusMergedOffTrunk:
+	case p.Status == PRStatusMergedOffTrunk && !p.carried(prs):
 		return "merged into " + p.Base + ", not " + p.Trunk
 	case p.WrongBase(prs):
 		return "targets " + p.Base + " (no open PR), not " + p.Trunk
@@ -192,7 +199,7 @@ func Conflicts(prs []PR) []string {
 func OffTrunk(prs []PR) []string {
 	var repos []string
 	for _, p := range prs {
-		if (p.Status == PRStatusMergedOffTrunk || p.WrongBase(prs)) && !slices.Contains(repos, p.Repo) {
+		if ((p.Status == PRStatusMergedOffTrunk && !p.Pending()) || p.WrongBase(prs)) && !slices.Contains(repos, p.Repo) {
 			repos = append(repos, p.Repo)
 		}
 	}
@@ -209,7 +216,9 @@ var prStatusLabel = map[PRStatus]string{PRStatusMergedOffTrunk: "merged off trun
 func PRSummary(prs []PR) string {
 	counts := map[PRStatus]int{}
 	for _, p := range prs {
-		counts[p.Status]++
+		if !p.Pending() {
+			counts[p.Status]++
+		}
 	}
 	var parts []string
 	for _, s := range prStatusOrder {
