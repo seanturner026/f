@@ -296,14 +296,23 @@ func InBase(ctx context.Context, r Runner, wt, rev string, refs []string) bool {
 	return false
 }
 
-// Landed reports whether commit's change is in base by content (InBase): a PR
-// merged into another branch whose change reached base later. Fetches commit
-// if it isn't here (its branch may be gone).
+// Landed reports whether commit's change is in base (origin/<branch>) by
+// content (InBase): a PR merged into another branch whose change reached base
+// later. Fetches commit if it isn't here (its branch may be gone), and base
+// before saying no: a stack merges into its feature branch and on to main in
+// the same second, after the last fetch.
 func Landed(ctx context.Context, r Runner, wt, commit, base string) bool {
 	if _, err := r.Run(ctx, wt, "git", "cat-file", "-e", commit+"^{commit}"); err != nil {
 		if _, err := r.Run(ctx, wt, "git", "fetch", "-q", "origin", commit); err != nil {
 			return false
 		}
+	}
+	if InBase(ctx, r, wt, commit, []string{base}) {
+		return true
+	}
+	branch, _ := strings.CutPrefix(base, "origin/")
+	if _, err := r.Run(ctx, wt, "git", "fetch", "-q", "origin", branch); err != nil {
+		return false
 	}
 	return InBase(ctx, r, wt, commit, []string{base})
 }
