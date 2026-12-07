@@ -47,10 +47,10 @@ deploy: install-f
 herdr-plugin:
     if command -v herdr >/dev/null; then herdr plugin link "{{ repo }}/herdr-plugin" >/dev/null && echo "linked herdr plugin f"; fi
 
-[doc("Deploy after every commit or pull on main (git hooks in .githooks/)")]
+[doc("Git hooks in .githooks/: check the command docs before each commit, deploy after commits or pulls on main")]
 [group("install")]
 hooks:
-    git -C "{{ repo }}" config core.hooksPath .githooks && echo "git hooks: .githooks (deploy on main)"
+    git -C "{{ repo }}" config core.hooksPath .githooks && echo "git hooks: .githooks (docs check before commits, deploy on main)"
 
 [doc("go install ./cmd/f")]
 [group("install")]
@@ -134,6 +134,16 @@ test:
 [group("dev")]
 validate-mod:
     claude plugin validate "{{ repo }}/claude/f"
+
+[doc("Regenerate AGENTS.md's command list from cmd/f/main.go")]
+[group("dev")]
+docs:
+    cd "{{ repo }}" && UPDATE_DOCS=1 go test ./cmd/f -run 'TestAgentsCommands|TestCommandsDescribed' >/dev/null && echo "AGENTS.md command list updated"
+
+[doc("Fail if AGENTS.md's command list is stale or a command has no description (the pre-commit hook)")]
+[group("dev")]
+docs-check:
+    cd "{{ repo }}" && go test ./cmd/f -run 'TestAgentsCommands|TestCommandsDescribed'
 
 [doc("What AGENTS.md's Verify runs: fmt, build, vet, tests, mod validation")]
 [group("dev")]

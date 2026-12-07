@@ -1,0 +1,9 @@
+#!/bin/sh
+# AGENTS.md's command list is generated from cmd/f/main.go: refuse a commit
+# that leaves it stale (fix: just docs). Every worktree runs this: the base
+# clone's core.hooksPath is .githooks.
+command -v just >/dev/null || exit 0
+root=$(git rev-parse --show-toplevel)
+cd "$root" && just docs-check >/dev/null 2>&1 && exit 0
+echo "AGENTS.md's command list is stale, or a command has no Usage: run \`just docs\` (details: just docs-check)" >&2
+exit 1
