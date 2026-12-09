@@ -91,7 +91,8 @@ picker too.
 | `ctrl-x` | Remove the feature (to the trash for 14 days: `f restore <name>`) and close its workspace once the picker exits; instant, no questions, so remove several and then pick one |
 | `ctrl-n` | New feature: type its name in the search box first. Arrows (or `ctrl-j`/`ctrl-k`) still move the cursor |
 | `ctrl-u` | Mark the feature unread (or read again): AGENT shows `unread`, sorted with "needs you". Opening it, or the agent doing anything (working, done, needs you), marks it read |
-| `ctrl-l` | Move the feature to the backlog (or back): backlog features are listed under a divider, below the rest, in the same order. Nothing else changes: its agent and PRs keep going |
+| `ctrl-r` | Move the feature to **awaiting review** (or back): listed under its own divider, between the active features and the backlog; the divider shows only while a feature is there. Nothing else changes: its agent and PRs keep going |
+| `ctrl-l` | Move the feature to the backlog (or back): listed under a divider at the bottom, in the same order. A feature is in one section at a time: `ctrl-l` on one awaiting review moves it to the backlog |
 | `ctrl-z` | Put the feature's agent to sleep: Claude Code exits (the session is kept) and AGENT shows **asleep**; ⏎ resumes it (`--continue`, a few seconds). Refused while the agent is working, waiting on you, or has an unseen result |
 | `ctrl-o` / `ctrl-y` | Open the feature's open PRs in the browser / copy them (like `/fprc`), without leaving the picker |
 | `ctrl-s` | Sync the feature in the background (as `f sync` does after a merge) |

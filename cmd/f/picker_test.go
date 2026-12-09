@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/seanturner026/f/internal/feature"
 	"github.com/seanturner026/f/internal/model"
 )
 
@@ -14,8 +15,9 @@ func TestPickerTable(t *testing.T) {
 	rows := []pickerRow{
 		{name: "install-ack", status: statusIdle, prs: []model.PR{{Status: model.PRStatusMerged}}},
 		{name: "webapp", current: true, status: statusWorking, prs: []model.PR{{Repo: "argocd", Status: model.PRStatusOpen, Checks: []model.Check{{State: model.CheckFail}}}}},
-		{name: "later", status: statusIdle, backlog: true},
-		{name: "zzz", status: statusClosed, backlog: true},
+		{name: "pr-out", status: statusIdle, shelf: feature.ShelfReview},
+		{name: "later", status: statusIdle, shelf: feature.ShelfBacklog},
+		{name: "zzz", status: statusClosed, shelf: feature.ShelfBacklog},
 	}
 	titles, lines := pickerTable(rows)
 
@@ -23,6 +25,8 @@ func TestPickerTable(t *testing.T) {
 		"  FEATURE      AGENT    CI        PRS       PLAN",
 		"install-ack\t  install-ack  idle     —         1 merged  —",
 		"webapp\t● webapp       working  ✗ argocd  1 open    —",
+		"\t── awaiting review " + strings.Repeat("─", 40),
+		"pr-out\t  pr-out       idle     —         —         —",
 		"\t── backlog " + strings.Repeat("─", 40),
 		"later\t  later        idle     —         —         —",
 		"zzz\t  zzz          asleep   —         —         —",

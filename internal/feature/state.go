@@ -33,7 +33,8 @@ type State struct {
 	MergedEarlier []model.PR `json:"merged_earlier,omitempty"`
 	// Flagged is the picker's "unread" mark (ctrl-u); opening the feature, or its agent doing anything, clears it.
 	Flagged bool       `json:"flagged,omitempty"`
-	Backlog bool       `json:"backlog,omitempty"` // parked: the picker lists it under the rest (ctrl-l)
+	Shelf   Shelf      `json:"shelf,omitempty"`   // the picker's section: awaiting review (ctrl-r), backlog (ctrl-l)
+	Backlog bool       `json:"backlog,omitempty"` // before Shelf: LoadState moves it there
 	Opened  time.Time  `json:"opened,omitzero"`   // last opened (f open, the picker): the oldest agents sleep first
 	Plan    model.Plan `json:"plan,omitzero"`     // beads progress, synced after each turn
 	// SyncNotes tell the agent what a background f sync changed (e.g. a repo reset to
@@ -71,11 +72,27 @@ func MarkOpened(l Layout, name string) error {
 	return err
 }
 
-// ToggleBacklog moves the feature into the picker's backlog or out of it and
-// returns whether it's now there.
-func ToggleBacklog(l Layout, name string) (bool, error) {
-	s, err := UpdateState(l, name, func(s *State) { s.Backlog = !s.Backlog })
-	return s.Backlog, err
+// Shelf is where the picker lists a feature, below the active ones. Shelving
+// changes nothing else: its agent and PRs keep going.
+type Shelf string
+
+const (
+	ShelfNone    Shelf = ""
+	ShelfReview  Shelf = "review" // its PRs await review
+	ShelfBacklog Shelf = "backlog"
+)
+
+// ToggleShelf moves the feature onto shelf, or off it if it's already there,
+// and returns where it is now.
+func ToggleShelf(l Layout, name string, shelf Shelf) (Shelf, error) {
+	s, err := UpdateState(l, name, func(s *State) {
+		if s.Shelf == shelf {
+			s.Shelf = ShelfNone
+		} else {
+			s.Shelf = shelf
+		}
+	})
+	return s.Shelf, err
 }
 
 // AddSyncNotes queues notes for the agent.
@@ -114,6 +131,9 @@ func LoadState(l Layout, name string) (State, error) {
 	var s State
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return State{}, fmt.Errorf("load state: %w", err)
+	}
+	if s.Backlog {
+		s.Shelf, s.Backlog = ShelfBacklog, false
 	}
 	return s, nil
 }
