@@ -265,3 +265,33 @@ func TestSetFlagged(t *testing.T) {
 		t.Error("flag not saved")
 	}
 }
+
+func TestToggleShelf(t *testing.T) {
+	t.Parallel()
+	l := newLayout(t, "feat", "argocd")
+	steps := []struct {
+		toggle, want feature.Shelf
+	}{
+		{feature.ShelfReview, feature.ShelfReview},
+		{feature.ShelfBacklog, feature.ShelfBacklog}, // one section at a time
+		{feature.ShelfBacklog, feature.ShelfNone},
+		{feature.ShelfReview, feature.ShelfReview},
+		{feature.ShelfReview, feature.ShelfNone},
+	}
+	for i, s := range steps {
+		if got, err := feature.ToggleShelf(l, "feat", s.toggle); err != nil || got != s.want {
+			t.Fatalf("step %d: toggle %q = %q, %v; want %q", i, s.toggle, got, err, s.want)
+		}
+	}
+}
+
+func TestLoadStateMovesBacklogToShelf(t *testing.T) {
+	t.Parallel()
+	l := newLayout(t, "feat", "argocd")
+	if _, err := feature.UpdateState(l, "feat", func(s *feature.State) { s.Backlog = true }); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := feature.LoadState(l, "feat"); s.Shelf != feature.ShelfBacklog || s.Backlog {
+		t.Errorf("shelf = %q, backlog = %v; want backlog shelf, flag cleared", s.Shelf, s.Backlog)
+	}
+}

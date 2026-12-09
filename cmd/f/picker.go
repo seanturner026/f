@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -64,7 +65,7 @@ type pickerRow struct {
 	name    string
 	current bool // the workspace you're in (under the popup)
 	status  featureStatus
-	backlog bool // parked: listed under the rest
+	shelf   feature.Shelf
 	prs     []model.PR
 	plan    model.Plan
 }
@@ -89,11 +90,11 @@ func pickerRows(ctx context.Context, d deps) []pickerRow {
 			_, _ = feature.SetFlagged(d.layout, name, false, false)
 		}
 		rows = append(rows, pickerRow{
-			name: name, current: name == current, status: status, backlog: state.Backlog,
+			name: name, current: name == current, status: status, shelf: state.Shelf,
 			prs: state.AllPRs(), plan: state.Plan,
 		})
 	}
-	// Sections: active, backlog. Within each, the workspace you're in
+	// Sections: active, awaiting review, backlog. Within each, the workspace you're in
 	// first (where you are), then what needs you.
 	sort.SliceStable(rows, func(i, j int) bool {
 		if si, sj := rows[i].section(), rows[j].section(); si != sj {
@@ -107,22 +108,16 @@ func pickerRows(ctx context.Context, d deps) []pickerRow {
 	return rows
 }
 
-// pickerSection is a group of picker rows, in display order.
-type pickerSection int
+// sections are the picker's shelves, top to bottom; each but the first is
+// titled by a divider, shown only while it has features.
+var sections = []feature.Shelf{feature.ShelfNone, feature.ShelfReview, feature.ShelfBacklog}
 
-const (
-	sectionActive pickerSection = iota
-	sectionBacklog
-)
-
-var sectionTitle = map[pickerSection]string{sectionBacklog: "backlog"}
-
-func (r pickerRow) section() pickerSection {
-	if r.backlog {
-		return sectionBacklog
-	}
-	return sectionActive
+var sectionTitle = map[feature.Shelf]string{
+	feature.ShelfReview:  "awaiting review",
+	feature.ShelfBacklog: "backlog",
 }
+
+func (r pickerRow) section() int { return slices.Index(sections, r.shelf) }
 
 // withUnread shows a ctrl-u mark as "unread" while the agent is idle or
 // closed. Any live status wins and means you've been back: read clears it.
@@ -168,7 +163,7 @@ func attention(r pickerRow) int {
 }
 
 // pickerKeys are the picker's keys besides ⏎ (open) and ctrl-n (new).
-const pickerKeys = "ctrl-x,ctrl-u,ctrl-l,ctrl-z,ctrl-o,ctrl-y,ctrl-s,ctrl-t"
+const pickerKeys = "ctrl-x,ctrl-u,ctrl-r,ctrl-l,ctrl-z,ctrl-o,ctrl-y,ctrl-s,ctrl-t"
 
 // pickerHelp is the side panel ? (or ctrl-/) toggles. No single quotes: it's
 // passed to the shell inside them.
@@ -178,6 +173,7 @@ const pickerHelp = `keys
 ctrl-n  new: type its name first
 ctrl-x  remove (f restore undoes)
 ctrl-u  mark unread / read
+ctrl-r  move to awaiting review / back
 ctrl-l  move to the backlog / back
 ctrl-z  put its agent to sleep
 ctrl-o  open its PRs in the browser
@@ -254,6 +250,18 @@ func pickFeature(ctx context.Context, d deps) (name string, create bool, err err
 	}
 }
 
+// toggleShelf moves the feature onto shelf or back to the active features.
+func toggleShelf(d deps, name string, shelf feature.Shelf) string {
+	now, err := feature.ToggleShelf(d.layout, name, shelf)
+	switch {
+	case err != nil:
+		return red(err.Error())
+	case now == shelf:
+		return "moved " + name + " to " + sectionTitle[shelf]
+	}
+	return "moved " + name + " out of " + sectionTitle[shelf]
+}
+
 // pickerAction runs a picker key on feature name and returns a status line.
 func pickerAction(ctx context.Context, d deps, key, name string) string {
 	state, _ := feature.LoadState(d.layout, name)
@@ -269,15 +277,10 @@ func pickerAction(ctx context.Context, d deps, key, name string) string {
 			return "marked " + name + " unread"
 		}
 		return "marked " + name + " read"
+	case "ctrl-r":
+		return toggleShelf(d, name, feature.ShelfReview)
 	case "ctrl-l":
-		backlog, err := feature.ToggleBacklog(d.layout, name)
-		switch {
-		case err != nil:
-			return red(err.Error())
-		case backlog:
-			return "moved " + name + " to the backlog"
-		}
-		return "moved " + name + " out of the backlog"
+		return toggleShelf(d, name, feature.ShelfBacklog)
 	case "ctrl-z":
 		switch err := sleepAgent(ctx, d, name); {
 		case errors.Is(err, errBusy):
@@ -394,8 +397,8 @@ func pickerTable(rows []pickerRow) (string, []string) {
 
 	lines := make([]string, 0, len(rows)+1)
 	for i, r := range rows {
-		if s := r.section(); s != sectionActive && (i == 0 || rows[i-1].section() != s) {
-			lines = append(lines, "\t"+dim("── "+sectionTitle[s]+" "+strings.Repeat("─", 40)))
+		if r.shelf != feature.ShelfNone && (i == 0 || rows[i-1].shelf != r.shelf) {
+			lines = append(lines, "\t"+dim("── "+sectionTitle[r.shelf]+" "+strings.Repeat("─", 40)))
 		}
 		mark := "  "
 		if r.current {
