@@ -109,7 +109,7 @@ func goal(ctx context.Context, d deps, explicit, text string) error {
 func start(ctx context.Context, d deps, name string, repos []string) error {
 	if name == "" {
 		if len(feature.List(d.layout)) == 0 {
-			fmt.Print(help)
+			fmt.Print(rootHelp(newApp(d)))
 			return nil
 		}
 		tracing.Rename(ctx, "f picker")

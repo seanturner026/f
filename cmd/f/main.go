@@ -17,23 +17,6 @@ import (
 	"github.com/seanturner026/f/internal/tracing"
 )
 
-const help = `f: one Claude Code session across several repos, each on its own worktree.
-
-  f <name>         start a feature (pick repos), or reopen it
-  f                picker: what needs you → jump there (ctrl-n new, ctrl-x remove, ctrl-u unread, ctrl-o/y PRs, ctrl-s sync, ctrl-t trash)
-  f add [repo...]  add repos to this feature
-  f resume         after a Herdr restart: restart the agent, nvim, prs in every feature workspace
-  f prs [-r] [-c]  this feature's PRs (-r refresh, -c copy, -w live view)
-  f prs review     unresolved GitHub review threads on the open PRs, as a prompt (/fprr)
-  f review <repo>  review a repo in tuicr: the whole feature (each repo tab runs it)
-  f ci fix         send conflicts and failing checks to the agent (it fixes and pushes)
-  f sync           after a PR merges: reset/drop merged branches, rebase the rest onto main
-  f restore [name] bring back a removed feature (14 days); no name lists the trash
-  f trace [stats]  where f spends time: Jaeger (Docker), or stats as text
-
-f <cmd> -h for flags. Plumbing used by the agent/nvim: f goal, f comment.
-`
-
 // sinceFlag bounds f trace to recent spans.
 var sinceFlag = &cli.DurationFlag{Name: "since", Value: 24 * time.Hour, Usage: "spans that ended this recently"}
 
@@ -46,11 +29,21 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
+	app := newApp(d)
+	traceActions(app)
+	if err := app.Run(context.Background(), os.Args); err != nil {
+		fail(err)
+	}
+	tracing.Shutdown()
+}
+
+// newApp is f's command tree: what runs, and the source of the command list
+// in `f -h` and AGENTS.md (commandDocs).
+func newApp(d deps) *cli.Command {
 	app := &cli.Command{
-		Name:                          "f",
-		CustomRootCommandHelpTemplate: help,
-		HideHelpCommand:               true,
-		EnableShellCompletion:         true,
+		Name:                  "f",
+		HideHelpCommand:       true,
+		EnableShellCompletion: true,
 		Flags: []cli.Flag{
 			&cli.StringSliceFlag{Name: "repo", Aliases: []string{"r"}, Usage: "repo (skips fzf)", Local: true},
 		},
@@ -63,45 +56,48 @@ func main() {
 		ShellComplete: func(ctx context.Context, c *cli.Command) { printLines(feature.List(d.layout)) },
 		Commands: []*cli.Command{
 			{
-				// Called by the f mod after each turn: beads progress for the picker.
 				Name:   "plan",
+				Usage:  "the feature's beads plan",
 				Hidden: true,
 				Commands: []*cli.Command{
 					{
 						Name:   "sync",
+						Usage:  "refresh state.json's plan cache from beads (the f mod, after each turn)",
 						Action: func(ctx context.Context, c *cli.Command) error { return planSync(ctx, d) },
 					},
 					{
-						// Without --tree: steps grouped by in progress / ready / blocked / done.
 						Name:   "show",
+						Usage:  "print the plan: steps grouped by in progress, ready, blocked, done",
 						Flags:  []cli.Flag{&cli.BoolFlag{Name: "tree", Usage: "what's left, as a dependency tree (/fplan)"}},
 						Action: func(ctx context.Context, c *cli.Command) error { return planShow(ctx, d, c.Bool("tree")) },
 					},
 				},
 			},
 			{
-				// Called by the f mod when the agent starts.
 				Name:   "creds",
+				Usage:  "write the guard's filtered AWS and kube credentials; print their env as JSON (the f mod, at start)",
 				Hidden: true,
 				Action: func(ctx context.Context, c *cli.Command) error { return creds(ctx) },
 			},
 			{
-				// Called by the f mod before every bash command.
 				Name:   "guard",
+				Usage:  "the agent's command guard",
 				Hidden: true,
 				Commands: []*cli.Command{{
-					Name: "check",
+					Name:      "check",
+					Usage:     "block or allow a bash command (the f mod, before each one)",
+					ArgsUsage: "<command>",
 					Action: func(ctx context.Context, c *cli.Command) error {
 						return guardCheck(strings.Join(c.Args().Slice(), " "))
 					},
 				}},
 			},
 			{
-				// Called by the f mod around each turn.
 				Name:   "checkpoint",
+				Usage:  "snapshots of each repo around the agent's turns (the f mod)",
 				Hidden: true,
 				Commands: []*cli.Command{
-					{Name: "begin", Action: func(ctx context.Context, c *cli.Command) error {
+					{Name: "begin", Usage: "snapshot each repo before a turn", Action: func(ctx context.Context, c *cli.Command) error {
 						name, err := resolve(d, "")
 						if err != nil {
 							return err
@@ -113,7 +109,7 @@ func main() {
 						defer unlock()
 						return feature.CheckpointBegin(ctx, d.run, d.layout, name)
 					}},
-					{Name: "end", Flags: []cli.Flag{&cli.StringFlag{Name: "prompt", Usage: "the run's prompt: names its turn"}},
+					{Name: "end", Usage: "record the turn (TurnsRef)", Flags: []cli.Flag{&cli.StringFlag{Name: "prompt", Usage: "the run's prompt: names its turn"}},
 						Action: func(ctx context.Context, c *cli.Command) error {
 							name, err := resolve(d, "")
 							if err != nil {
@@ -135,9 +131,10 @@ func main() {
 				Action: func(ctx context.Context, c *cli.Command) error { return resume(ctx, d) },
 			},
 			{
-				Name:  "add",
-				Usage: "add repos to this feature",
-				Flags: []cli.Flag{featureFlag},
+				Name:      "add",
+				Usage:     "add repos to this feature",
+				ArgsUsage: "[repo...]",
+				Flags:     []cli.Flag{featureFlag},
 				Action: func(ctx context.Context, c *cli.Command) error {
 					return add(ctx, d, c.String("feature"), c.Args().Slice())
 				},
@@ -186,7 +183,7 @@ func main() {
 				},
 			},
 			{
-				// Deletes removed features older than feature.TrashRetention (f sync --all runs it too).
+				Usage:  "delete removed features older than 14 days, branches included (f sync --all runs it too)",
 				Name:   "empty-trash",
 				Hidden: true,
 				Action: func(ctx context.Context, c *cli.Command) error {
@@ -230,8 +227,7 @@ func main() {
 				},
 			},
 			{
-				// Started by f <new feature> and f add: fetch and add worktrees, then
-				// the beads issue, while the workspace is already open.
+				Usage:     "fetch and add worktrees, then the beads issue, while the workspace is open (f <new>, f add)",
 				Name:      "setup",
 				Hidden:    true,
 				ArgsUsage: "repo...",
@@ -241,7 +237,7 @@ func main() {
 				},
 			},
 			{
-				// Called by the Claude Code mod's /f picker: what f offers, from its config.
+				Usage:  "list the repos f offers, from its config",
 				Name:   "repos",
 				Hidden: true,
 				Action: func(ctx context.Context, c *cli.Command) error {
@@ -252,17 +248,18 @@ func main() {
 			},
 			{
 				Name:   "features",
+				Usage:  "list the features",
 				Hidden: true,
 				Action: func(ctx context.Context, c *cli.Command) error { printLines(feature.List(d.layout)); return nil },
 			},
 			{
-				// Called by the Claude Code mod (claude/f) before a turn: wait for f setup.
+				Usage:  "wait until f setup has added every repo (the f mod, before a turn)",
 				Name:   "setup-wait",
 				Hidden: true,
 				Action: func(ctx context.Context, c *cli.Command) error { return setupWait(ctx, d) },
 			},
 			{
-				// Started detached by the picker after moving a feature to the trash.
+				Usage:  "re-link a removed feature's worktrees in the trash and close its beads issue (the picker, detached)",
 				Name:   "finish-remove",
 				Hidden: true,
 				Flags: []cli.Flag{
@@ -274,7 +271,7 @@ func main() {
 				},
 			},
 			{
-				// Started detached by the picker as it exits, for the features it removed.
+				Usage:  "close removed features' Herdr workspaces (the picker, as it exits)",
 				Name:   "close-workspaces",
 				Hidden: true,
 				Action: func(ctx context.Context, c *cli.Command) error {
@@ -285,7 +282,7 @@ func main() {
 				},
 			},
 			{
-				// The f Herdr plugin's open-picker action (ctrl+space).
+				Usage:  "open the picker popup (the Herdr plugin's ctrl+space)",
 				Name:   "open-picker",
 				Hidden: true,
 				Action: func(ctx context.Context, c *cli.Command) error { return herdr.OpenPicker(ctx, d.run, d.socket) },
@@ -305,7 +302,7 @@ func main() {
 					return syncFeature(ctx, d, c.String("feature"), c.Bool("background"))
 				},
 				Commands: []*cli.Command{{
-					// Called by the f mod before each prompt.
+					Usage:  "print sync notes for the agent; --take clears them (the f mod, before each prompt)",
 					Name:   "notes",
 					Hidden: true,
 					Flags:  []cli.Flag{featureFlag, &cli.BoolFlag{Name: "take"}},
@@ -313,7 +310,7 @@ func main() {
 				}},
 			},
 			{
-				// Bound to cmd+ctrl+<key> (WezTerm → ctrl+alt → Herdr shell command).
+				Usage:     "focus one of the feature's tabs (cmd+ctrl+<key> in WezTerm)",
 				Name:      "tab",
 				Hidden:    true,
 				ArgsUsage: "<key> (c chat · v nvim · a s e r g repos · p prs · t shell)",
@@ -335,7 +332,7 @@ func main() {
 			},
 			{
 				Name:      "review",
-				Usage:     "review a repo with tuicr (each repo tab runs it): quit tuicr to pick a stacked PR or the agent's turns",
+				Usage:     "review a repo in tuicr: the whole feature, committed and not (each repo tab runs it)",
 				ArgsUsage: "<repo>",
 				Action: func(ctx context.Context, c *cli.Command) error {
 					if c.Args().Len() != 1 {
@@ -382,11 +379,8 @@ func main() {
 			},
 		},
 	}
-	traceActions(app)
-	if err := app.Run(context.Background(), os.Args); err != nil {
-		fail(err)
-	}
-	tracing.Shutdown()
+	app.CustomRootCommandHelpTemplate = rootHelp(app)
+	return app
 }
 
 // traceActions gives every command's run a root span named after it ("f sync",
