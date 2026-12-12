@@ -20,6 +20,10 @@ func ensureIssue(ctx context.Context, d deps, name string) {
 	if err != nil || info.Issue != "" {
 		return
 	}
+	if err := beads.EnsureDB(ctx, d.run, d.layout.Base); err != nil {
+		fmt.Println(dim(fmt.Sprintf("beads: %v", err)))
+		return
+	}
 	id, err := beads.Create(ctx, d.run, d.layout.Base, name, beads.TypeFeature, info.Goal)
 	if err != nil {
 		fmt.Println(dim(fmt.Sprintf("beads: %v", err)))

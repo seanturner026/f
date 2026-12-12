@@ -5,7 +5,11 @@ package beads
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -48,6 +52,30 @@ func decodeIssues(out string) ([]issue, error) {
 		return nil, fmt.Errorf("decode bd output: %w", err)
 	}
 	return []issue{one}, nil
+}
+
+// EnsureDB sets up f's beads db in dir on first use (no-op once .beads exists).
+func EnsureDB(ctx context.Context, r Runner, dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, ".beads")); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	steps := [][]string{
+		{"bd", "metrics", "off"},
+		{"bd", "init", "--prefix", "f", "--skip-agents", "--skip-hooks"},
+		{"git", "config", "--global", "beads.role", "maintainer"},
+	}
+	for _, s := range steps {
+		if _, err := r.Run(ctx, dir, s[0], s[1:]...); err != nil {
+			return fmt.Errorf("%s: %w", strings.Join(s, " "), err)
+		}
+	}
+	// bd init makes a git repo; at the base it would hide feature worktrees from Claude Code's @ picker.
+	for _, n := range []string{".git", ".gitignore"} {
+		if err := os.RemoveAll(filepath.Join(dir, n)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Create makes an issue and returns its ID.

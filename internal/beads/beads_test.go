@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -146,4 +148,23 @@ type countRunner struct {
 func (c *countRunner) Run(ctx context.Context, dir, name string, args ...string) (string, error) {
 	c.calls++
 	return c.fakeRunner.Run(ctx, dir, name, args...)
+}
+
+func TestEnsureDB(t *testing.T) {
+	dir := t.TempDir()
+	r := &fakeRunner{out: map[string]string{"metrics": "", "init": "", "config": ""}}
+	if err := beads.EnsureDB(ctx, r, dir); err != nil {
+		t.Fatal(err)
+	}
+	if r.last[0] != "config" {
+		t.Errorf("last step = %v, want git config", r.last)
+	}
+
+	if err := os.Mkdir(filepath.Join(dir, ".beads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.last = nil
+	if err := beads.EnsureDB(ctx, r, dir); err != nil || r.last != nil {
+		t.Errorf("with .beads present: err=%v, ran %v; want a no-op", err, r.last)
+	}
 }

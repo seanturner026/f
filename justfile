@@ -40,6 +40,10 @@ deploy: install-f
     }
     copy "{{ repo }}/claude" "$HOME/.claude/f"
     copy "{{ repo }}/nvim/f.lua" "$HOME/.config/nvim/lua/f.lua"
+    # @ lists only a feature's files; Claude Code ignores this key from f's own settings file.
+    settings="$HOME/.claude/settings.json"
+    [ -f "$settings" ] || echo '{}' > "$settings"
+    jq '.fileSuggestion = {"type": "command", "command": "~/.claude/f/file-suggestion.sh"}' "$settings" > "$settings.tmp" && mv "$settings.tmp" "$settings"
     echo "deployed $(git -C "{{ repo }}" rev-parse --short HEAD) (Claude Code mod, statusline, nvim f.lua; restart nvim)"
 
 [doc("Link the Herdr plugin (the f picker popup, ctrl+space)")]
