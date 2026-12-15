@@ -30,7 +30,8 @@ func ClaudeDir() string {
 // or the last one again with reopen (when there is one).
 func For(name, dir string, reopen bool) Command {
 	cd := ClaudeDir()
-	c := Command{Bin: Claude, Args: []string{"--name", name, "--permission-mode", "auto",
+	// Opus, not the org default model.
+	c := Command{Bin: Claude, Args: []string{"--name", name, "--model", "opus", "--permission-mode", "auto",
 		"--settings", filepath.Join(cd, "settings.json"), "--plugin-dir", filepath.Join(cd, "f")}}
 	// --continue with no saved session makes claude exit.
 	if reopen && hasClaudeSession(dir) {
