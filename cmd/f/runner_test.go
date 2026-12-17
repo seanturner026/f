@@ -64,3 +64,25 @@ func TestStepNote(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnerRender(t *testing.T) {
+	t.Parallel()
+	var s feature.Steps
+	for range 20 {
+		s.Add("echo hi", "")
+	}
+	tab := &runnerTab{name: "feat", cursor: 18}
+	plain := func(out string) []string { return strings.Split(ansiEscape.ReplaceAllString(out, ""), "\n") }
+
+	wide := plain(tab.render(s, 10, 100))
+	if len(wide) != 10 || !strings.HasSuffix(wide[0], "18/20") {
+		t.Errorf("wide: %d lines, header %q", len(wide), wide[0])
+	}
+	if !strings.Contains(wide[2], "run remaining") && !strings.Contains(strings.Join(wide, "\n"), "a    run remaining") {
+		t.Errorf("wide: no key column:\n%s", strings.Join(wide, "\n"))
+	}
+	narrow := plain(tab.render(s, 10, 50))
+	if len(narrow) != 10 || !strings.HasPrefix(narrow[9], "⏎: run · a: run remaining") {
+		t.Errorf("narrow: keys not on the last line:\n%s", strings.Join(narrow, "\n"))
+	}
+}

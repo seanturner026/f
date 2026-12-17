@@ -463,15 +463,27 @@ func (t *runnerTab) note(n string) {
 	}
 }
 
-// render draws the list to fit the pane, scrolled to keep the cursor in view:
-// long commands are cut to one line, so nothing pushes the header off.
+// runnerKeys are the list's keys, shown beside it (or under it in a narrow pane).
+var runnerKeys = [][2]string{{"⏎", "run"}, {"a", "run remaining"}, {"s", "skip"}, {"e", "edit"}, {"j/k", "move"}, {"q", "quit"}}
+
+// Below this width the keys go under the list, on one line.
+const keyColumnMinCols = 70
+
+// render draws the list to fit the pane, scrolled to keep the cursor in view,
+// with the keys in a column on the right. Long commands are cut to one line,
+// so nothing pushes the header off.
 func (t *runnerTab) render(s feature.Steps, rows, cols int) string {
+	side := cols >= keyColumnMinCols
+	width := cols // the list's
+	if side {
+		width = cols - max(cols/5, 20)
+	}
 	var lines []string
-	at := 0
-	for _, st := range s.List {
+	at, pos := 0, 0
+	for i, st := range s.List {
 		pointer := "  "
 		if st.ID == t.cursor {
-			pointer, at = bold("› "), len(lines)
+			pointer, at, pos = bold("› "), len(lines), i+1
 		}
 		mark, result := dim("·"), ""
 		switch {
@@ -484,34 +496,71 @@ func (t *runnerTab) render(s feature.Steps, rows, cols int) string {
 		case st.Status == feature.StepSkipped:
 			mark, result = dim("–"), dim("skipped")
 		}
-		lines = append(lines, fmt.Sprintf("%s%s %3d  %s  %s", pointer, mark, st.ID, clip(st.Cmd, cols-20), result))
+		lines = append(lines, fmt.Sprintf("%s%s %3d  %s  %s", pointer, mark, st.ID, clip(st.Cmd, width-20), result))
 		if st.ID != t.cursor {
 			continue
 		}
 		indent := strings.Repeat(" ", 9)
 		if st.Why != "" {
-			lines = append(lines, indent+dim(clip(st.Why, cols-10)))
+			lines = append(lines, indent+dim(clip(st.Why, width-10)))
 		}
 		if st.EditedFrom != "" {
-			lines = append(lines, indent+dim(clip("edited from: "+st.EditedFrom, cols-10)))
+			lines = append(lines, indent+dim(clip("edited from: "+st.EditedFrom, width-10)))
 		}
 		if reason := t.flag(st.Cmd); reason != "" {
-			lines = append(lines, indent+red(clip("guard: "+reason, cols-10)))
+			lines = append(lines, indent+red(clip("guard: "+reason, width-10)))
 		}
 	}
 	if len(lines) == 0 {
 		lines = append(lines, dim("No steps. The agent queues them with f runner add."))
 	}
-	footer := []string{dim(clip("⏎: run · a: run remaining · s: skip · e: edit · j/k: move · q: quit", cols-1))}
+
+	var below, keys []string
 	if t.msg != "" {
-		footer = append(footer, t.msg)
+		below = append(below, t.msg)
 	}
-	if room := rows - 2 - len(footer); room > 0 && len(lines) > room {
+	for _, k := range runnerKeys {
+		keys = append(keys, fmt.Sprintf("%-4s %s", k[0], dim(k[1])))
+	}
+	if !side {
+		var parts []string
+		for _, k := range runnerKeys {
+			parts = append(parts, k[0]+": "+k[1])
+		}
+		below, keys = append(below, dim(clip(strings.Join(parts, " · "), cols-1))), nil
+	}
+	if room := rows - 2 - len(below); room > 0 && len(lines) > room {
 		first := min(max(at-room/2, 0), len(lines)-room)
 		lines = lines[first : first+room]
 	}
+
+	head := bold(t.name) + " " + dim("· runner")
+	if pos > 0 {
+		head = padRight(head, width-1-len(fmt.Sprint(pos, "/", len(s.List)))) + dim(fmt.Sprintf("%d/%d", pos, len(s.List)))
+	}
+	body := append(lines, below...)
+	for i := range max(len(body), len(keys)) {
+		var l string
+		if i < len(body) {
+			l = body[i]
+		}
+		if i < len(keys) {
+			l = padRight(l, width+1) + keys[i]
+		}
+		if i < len(body) {
+			body[i] = l
+		} else {
+			body = append(body, l)
+		}
+	}
 	// No newline after the last line: on the pane's bottom row it would scroll the header away.
-	return bold(t.name) + " " + dim("· runner") + "\n\n" + strings.Join(append(lines, footer...), "\n")
+	return head + "\n\n" + strings.Join(body, "\n")
+}
+
+// padRight pads s (which may hold color codes) with spaces to n columns.
+func padRight(s string, n int) string {
+	w := len([]rune(ansiEscape.ReplaceAllString(s, "")))
+	return s + strings.Repeat(" ", max(n-w, 1))
 }
 
 // clip fits s on one line of n columns (no limit if n is unknown).

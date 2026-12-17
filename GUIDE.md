@@ -97,6 +97,8 @@ Commands the agent wants you to run (state changes, your credentials) come here 
 | `j` / `k` | Move |
 | `q` | Quit the list (`f resume` restarts it; the shell stays) |
 
+The keys are listed in a column on the right (under the list in a narrow pane); the header shows which step the cursor is on, e.g. `3/20`.
+
 ### Picker (`ctrl+space` or bare `f`)
 
 | Key | Does |
