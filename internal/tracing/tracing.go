@@ -43,6 +43,9 @@ func Path() string {
 
 // Init turns tracing on for this process. Call Shutdown before exiting.
 func Init() {
+	if os.Getenv("F_CALLER") == "statusline" {
+		return // every few seconds, a cache read: its spans were most of the file
+	}
 	exp := &fileExporter{path: Path()}
 	res := resource.NewSchemaless(semconv.ServiceName("f"), semconv.ProcessPID(os.Getpid()))
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp), sdktrace.WithResource(res))

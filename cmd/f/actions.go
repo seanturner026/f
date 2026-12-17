@@ -41,6 +41,14 @@ func newDeps() (deps, error) {
 	return deps{layout: l, run: tracing.Traced{Runner: shell.Exec{}, Base: l.Base}, socket: herdr.DefaultSocket(), noHerdr: os.Getenv("F_NO_HERDR") != ""}, nil
 }
 
+// untraced is d.run without spans, for polls that run every few seconds.
+func (d deps) untraced() feature.Runner {
+	if t, ok := d.run.(tracing.Traced); ok {
+		return t.Runner
+	}
+	return d.run
+}
+
 func checkName(name string) error {
 	// The CLI routes other subcommand names before start; the hidden help command doesn't.
 	if name == "help" {

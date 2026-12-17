@@ -89,10 +89,11 @@ func watchedRefs(name string, repos []string, prs []model.PR) map[string][]strin
 // remoteHeads resolves the watched refs ("" if a ref doesn't exist yet).
 func remoteHeads(ctx context.Context, d deps, name string, repos []string, prs []model.PR) map[string]string {
 	heads := map[string]string{}
+	run := d.untraced() // every tick for as long as the tab is open: spans would pile up in one trace
 	for repo, refs := range watchedRefs(name, repos, prs) {
 		wt := feature.RepoDir(d.layout, name, repo)
 		for _, ref := range refs {
-			sha, _ := d.run.Run(ctx, wt, "git", "rev-parse", "-q", "--verify", ref)
+			sha, _ := run.Run(ctx, wt, "git", "rev-parse", "-q", "--verify", ref)
 			heads[repo+" "+ref] = sha
 		}
 	}

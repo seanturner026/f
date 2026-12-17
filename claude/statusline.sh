@@ -28,7 +28,7 @@ printf '%s%s   %s%s%s\n' "$dim" "$left" "$model" "${effort:+ • $effort}" "$off
 
 # PRs from f's local state (the f mod refreshes it from GitHub after each turn).
 [ -f "$root/.context/feature.json" ] || exit 0
-prs=$(cd "$root" && f prs --json 2>/dev/null | jq -r '
+prs=$(cd "$root" && F_CALLER=statusline f prs --json 2>/dev/null | jq -r '
   def c(code; s): "\u001b[" + code + "m" + s + "\u001b[0m";
   def ci: [.checks[]?.state] as $s
     | if ($s | index("fail")) then " " + c("31"; "✗")
