@@ -313,9 +313,48 @@ func newApp(d deps) *cli.Command {
 				Usage:     "focus one of the feature's tabs (cmd+ctrl+<key> in WezTerm)",
 				Name:      "tab",
 				Hidden:    true,
-				ArgsUsage: "<key> (c chat · v nvim · a s e r g repos · p prs · t shell)",
+				ArgsUsage: "<key> (c chat · v nvim · a s e r g repos · p prs · x steps · t shell)",
 				Action: func(ctx context.Context, c *cli.Command) error {
 					return herdr.FocusTab(ctx, d.run, c.Args().First())
+				},
+			},
+			{
+				Name:  "steps",
+				Usage: "the steps tab: run the commands the agent queued, a key each; results reach it with your next prompt",
+				Flags: []cli.Flag{featureFlag},
+				Action: func(ctx context.Context, c *cli.Command) error {
+					name, err := resolve(d, c.String("feature"))
+					if err != nil {
+						return err
+					}
+					return runStepsTab(ctx, d, name)
+				},
+				Commands: []*cli.Command{
+					{
+						Name:      "add",
+						Usage:     "queue a command for you to run in the steps tab (the agent)",
+						ArgsUsage: "'<command>'",
+						Flags: []cli.Flag{
+							featureFlag,
+							&cli.StringFlag{Name: "dir", Aliases: []string{"d"}, Usage: "run it in this repo (default: the feature dir)"},
+							&cli.StringFlag{Name: "why", Aliases: []string{"m"}, Usage: "one line: what it's for"},
+						},
+						Action: func(ctx context.Context, c *cli.Command) error {
+							return stepsAdd(d, c.String("feature"), c.String("dir"), c.String("why"), c.Args().Slice())
+						},
+					},
+					{
+						Name:   "list",
+						Usage:  "the steps and how they went",
+						Flags:  []cli.Flag{featureFlag},
+						Action: func(ctx context.Context, c *cli.Command) error { return stepsList(d, c.String("feature")) },
+					},
+					{
+						Name:   "clear",
+						Usage:  "drop every step and its output",
+						Flags:  []cli.Flag{featureFlag},
+						Action: func(ctx context.Context, c *cli.Command) error { return stepsClear(d, c.String("feature")) },
+					},
 				},
 			},
 			{

@@ -308,6 +308,16 @@ func addRepos(ctx context.Context, d deps, name string, repos []string) error {
 	return errors.Join(errs...)
 }
 
+// addStepsTab gives the feature's open workspace a steps tab if it predates them.
+func addStepsTab(ctx context.Context, d deps, name string) error {
+	ws, err := herdr.FindWorkspace(ctx, d.run, name)
+	if err != nil || ws == "" {
+		return err
+	}
+	_, err = herdr.AddStepsTab(ctx, d.run, d.socket, ws, feature.Dir(d.layout, name))
+	return err
+}
+
 // featureRepos is the feature's repos for its Herdr tabs: feature.json's list,
 // which has repos f setup is still adding (their review tabs wait for them).
 func featureRepos(d deps, name string) ([]string, error) {
@@ -345,6 +355,11 @@ func launch(ctx context.Context, d deps, name string, reopen bool) error {
 		result, err := herdr.OpenWorkspace(ctx, d.run, name, dir, repos, chat)
 		if err != nil {
 			return err
+		}
+		if result != herdr.OpenCreated {
+			if err := addStepsTab(ctx, d, name); err != nil {
+				return err
+			}
 		}
 		ok("%s herdr workspace %s", result, name)
 		return nil
@@ -397,6 +412,12 @@ func resume(ctx context.Context, d deps) error {
 				return
 			}
 			res.n, res.err = herdr.ReviveWorkspace(ctx, d.run, ws, name, repos, agent.For(name, feature.Dir(d.layout, name), true))
+			if res.err == nil {
+				var added bool
+				if added, res.err = herdr.AddStepsTab(ctx, d.run, d.socket, ws, feature.Dir(d.layout, name)); added {
+					res.n++
+				}
+			}
 		}()
 	}
 	wg.Wait()

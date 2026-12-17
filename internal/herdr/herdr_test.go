@@ -94,8 +94,8 @@ func TestOpenWorkspaceTabOrder(t *testing.T) {
 		repos []string
 		want  []string
 	}{
-		{name: "two repos", repos: []string{"argocd", "infra"}, want: []string{"v:nvim", "a:argocd", "s:infra", "p:prs", "t:shell"}},
-		{name: "no repos", repos: nil, want: []string{"v:nvim", "p:prs", "t:shell"}},
+		{name: "two repos", repos: []string{"argocd", "infra"}, want: []string{"v:nvim", "a:argocd", "s:infra", "p:prs", "x:steps", "t:shell"}},
+		{name: "no repos", repos: nil, want: []string{"v:nvim", "p:prs", "x:steps", "t:shell"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -221,7 +221,7 @@ func TestAddRepoTabPlacement(t *testing.T) {
 		tabs string
 		want any
 	}{
-		{name: "before prs", tabs: tab("c:chat", "v:nvim", "a:argocd", "p:prs", "t:shell"), want: 3},
+		{name: "before prs", tabs: tab("c:chat", "v:nvim", "a:argocd", "p:prs", "x:steps", "t:shell"), want: 3},
 		{name: "before shell (older workspace)", tabs: tab("chat", "nvim", "argocd", "shell"), want: 3},
 		{name: "neither: stays last", tabs: tab("chat"), want: nil},
 	}

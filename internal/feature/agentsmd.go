@@ -39,6 +39,7 @@ This session works across these git worktrees, all on branch ` + "`{{.Name}}`" +
 {{end}}- Interface first, for Python: before adding or changing an interface other code builds on (a public class, protocol or ABC, function signatures, enums, dataclass or pydantic models), show me just that shape (signatures and types, no bodies) and wait for my OK. Not for Terraform, YAML, config, or internal helpers.
 - Shape: group what belongs together into one type that owns its logic. Related constants become an enum or class (methods on it where useful), not loose constants or dicts; related fields become their own type (` + "`resources: FooConfig`" + `, not ` + "`mem: int, cpu: int`" + `).
 - ` + "`.context/`" + ` holds feature state managed by ` + "`f`" + ` (e.g. ` + "`.context/state.json`" + ` lists this feature's PRs). Read it when useful; don't edit it.
+- Commands for me to run (state changes, anything needing my credentials) go in the steps tab, not the chat: queue each with ` + "`f steps add -d <repo> -m \"<why>\" '<command>'`" + `, one atomic command per step, safe to re-run in its directory. I run them there; each result comes back with my next message. Start with ` + "`f steps clear`" + ` when earlier steps no longer apply.
 {{range .Rules}}- {{.}}
 {{end}}{{if .Issue}}
 ## Plan (beads)
