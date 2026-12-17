@@ -105,6 +105,17 @@ func (p PR) problem(prs []PR) string {
 	return ""
 }
 
+// Active is the open and draft PRs of prs.
+func Active(prs []PR) []PR {
+	var out []PR
+	for _, p := range prs {
+		if p.Status.IsActive() {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // Same reports whether p and o are the same pull request.
 func (p PR) Same(o PR) bool { return p.Repo == o.Repo && p.Number == o.Number }
 

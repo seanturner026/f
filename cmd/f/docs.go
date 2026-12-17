@@ -85,6 +85,9 @@ func commandDocs(app *cli.Command) string {
 func flagDocs(c *cli.Command) string {
 	var parts []string
 	for _, f := range c.Flags {
+		if v, ok := f.(cli.VisibleFlag); ok && !v.IsVisible() {
+			continue
+		}
 		names := f.Names()
 		for i, n := range names {
 			if len(n) == 1 {

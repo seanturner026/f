@@ -239,7 +239,7 @@ func TestWriteAfterRemoveDoesNotRecreate(t *testing.T) {
 	if _, err := feature.Remove(l, "feat"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := feature.UpdateState(l, "feat", func(s *feature.State) { s.Flagged = true }); !errors.Is(err, feature.ErrRemoved) {
+	if _, err := feature.UpdateState(l, "feat", func(s *feature.State) { s.Unread = true }); !errors.Is(err, feature.ErrRemoved) {
 		t.Errorf("UpdateState after Remove: err = %v, want ErrRemoved", err)
 	}
 	if _, err := os.Stat(feature.Dir(l, "feat")); err == nil {

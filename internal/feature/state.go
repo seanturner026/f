@@ -31,8 +31,8 @@ type State struct {
 	// MergedEarlier are merged PRs a refresh no longer finds (f sync dropped
 	// their branches). Display only: sync must not act on them again.
 	MergedEarlier []model.PR `json:"merged_earlier,omitempty"`
-	// Flagged is the picker's "unread" mark (ctrl-u); opening the feature, or its agent doing anything, clears it.
-	Flagged bool       `json:"flagged,omitempty"`
+	// Unread is the picker's mark (ctrl-u); opening the feature, or its agent doing anything, clears it.
+	Unread  bool       `json:"unread,omitempty"`
 	Shelf   Shelf      `json:"shelf,omitempty"`   // the picker's section: awaiting review (ctrl-r), backlog (ctrl-l)
 	Backlog bool       `json:"backlog,omitempty"` // before Shelf: LoadState moves it there
 	Opened  time.Time  `json:"opened,omitzero"`   // last opened (f open, the picker): the oldest agents sleep first
@@ -54,16 +54,16 @@ func (s State) AllPRs() []model.PR {
 	return all
 }
 
-// SetFlagged sets (or, with toggle, flips) the feature's picker flag and
-// returns its new value.
-func SetFlagged(l Layout, name string, flagged, toggle bool) (bool, error) {
-	s, err := UpdateState(l, name, func(s *State) {
-		if toggle {
-			flagged = !s.Flagged
-		}
-		s.Flagged = flagged
-	})
-	return s.Flagged, err
+// MarkRead clears the feature's unread mark.
+func MarkRead(l Layout, name string) error {
+	_, err := UpdateState(l, name, func(s *State) { s.Unread = false })
+	return err
+}
+
+// ToggleUnread flips the feature's unread mark and returns its new value.
+func ToggleUnread(l Layout, name string) (bool, error) {
+	s, err := UpdateState(l, name, func(s *State) { s.Unread = !s.Unread })
+	return s.Unread, err
 }
 
 // MarkOpened records that the feature was just opened.

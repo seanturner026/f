@@ -250,19 +250,22 @@ func TestAllPRsDedupesMergedEarlier(t *testing.T) {
 	}
 }
 
-func TestSetFlagged(t *testing.T) {
+func TestUnread(t *testing.T) {
 	t.Parallel()
 	l := newLayout(t, "feat", "argocd")
-	for i, want := range []bool{true, false} {
-		if got, err := feature.SetFlagged(l, "feat", false, true); err != nil || got != want {
+	for i, want := range []bool{true, false, true} {
+		if got, err := feature.ToggleUnread(l, "feat"); err != nil || got != want {
 			t.Fatalf("toggle %d = %v, %v; want %v", i, got, err, want)
 		}
 	}
-	if _, err := feature.SetFlagged(l, "feat", true, false); err != nil {
+	if s, _ := feature.LoadState(l, "feat"); !s.Unread {
+		t.Error("mark not saved")
+	}
+	if err := feature.MarkRead(l, "feat"); err != nil {
 		t.Fatal(err)
 	}
-	if s, _ := feature.LoadState(l, "feat"); !s.Flagged {
-		t.Error("flag not saved")
+	if s, _ := feature.LoadState(l, "feat"); s.Unread {
+		t.Error("still unread")
 	}
 }
 

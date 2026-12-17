@@ -312,7 +312,7 @@ func featureRepos(d deps, name string) ([]string, error) {
 // Its feature.json and AGENTS.md are rewritten first (keeping the goal), so
 // template and repo changes reach it.
 func reopen(ctx context.Context, d deps, name string) error {
-	_, _ = feature.SetFlagged(d.layout, name, false, false)
+	_ = feature.MarkRead(d.layout, name)
 	if _, err := feature.Sync(d.layout, name, ""); err != nil {
 		return err
 	}
@@ -547,10 +547,8 @@ func prs(ctx context.Context, d deps, explicit string, opts prsOptions) error {
 // openPRs opens the active PRs in the browser and returns how many.
 func openPRs(prs []model.PR) (int, error) {
 	var urls []string
-	for _, p := range prs {
-		if p.Status.IsActive() {
-			urls = append(urls, p.URL)
-		}
+	for _, p := range model.Active(prs) {
+		urls = append(urls, p.URL)
 	}
 	if len(urls) > 0 {
 		if err := exec.Command("open", urls...).Run(); err != nil {
@@ -574,12 +572,7 @@ func copyPRs(prs []model.PR) error {
 
 // copyPRsQuietly is copyPRs without output: the copied text and how many PRs.
 func copyPRsQuietly(prs []model.PR) (string, int, error) {
-	var active []model.PR
-	for _, p := range prs {
-		if p.Status.IsActive() {
-			active = append(active, p)
-		}
-	}
+	active := model.Active(prs)
 	if len(active) == 0 {
 		return "", 0, nil
 	}

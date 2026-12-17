@@ -85,9 +85,9 @@ func pickerRows(ctx context.Context, d deps) []pickerRow {
 	for _, name := range feature.List(d.layout) {
 		s, running := agents[feature.Dir(d.layout, name)]
 		state, _ := feature.LoadState(d.layout, name)
-		status, read := withUnread(toFeatureStatus(s, running), state.Flagged)
+		status, read := withUnread(toFeatureStatus(s, running), state.Unread)
 		if read {
-			_, _ = feature.SetFlagged(d.layout, name, false, false)
+			_ = feature.MarkRead(d.layout, name)
 		}
 		rows = append(rows, pickerRow{
 			name: name, current: name == current, status: status, shelf: state.Shelf,
@@ -147,9 +147,10 @@ func ciCell(prs []model.PR) string {
 	return strings.Join(parts, " · ")
 }
 
-// prProblems reports whether any PR is off trunk or conflicting.
+// prProblems reports whether any PR has a problem CI can't tell you about
+// (off trunk, conflicting): each refresh sets PR.Problem.
 func prProblems(prs []model.PR) bool {
-	return len(model.OffTrunk(prs)) > 0 || len(model.Conflicts(prs)) > 0
+	return slices.ContainsFunc(prs, func(p model.PR) bool { return p.Problem != "" })
 }
 
 // attention ranks a row: lower needs you sooner. Failing CI and merge
@@ -269,7 +270,7 @@ func pickerAction(ctx context.Context, d deps, key, name string) string {
 	case "ctrl-x":
 		return removeFeature(ctx, d, name)
 	case "ctrl-u":
-		unread, err := feature.SetFlagged(d.layout, name, false, true)
+		unread, err := feature.ToggleUnread(d.layout, name)
 		switch {
 		case err != nil:
 			return red(err.Error())

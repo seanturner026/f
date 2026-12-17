@@ -49,8 +49,8 @@ change a command there, then `just docs`. `just check` and the pre-commit hook f
 - `f finish-remove` (plumbing): re-link a removed feature's worktrees in the trash and close its beads issue (the picker, detached). Flags: `--dir`, `--name`, `--issue`, `--reason`
 - `f close-workspaces` (plumbing): close removed features' Herdr workspaces (the picker, as it exits)
 - `f open-picker` (plumbing): open the picker popup (the Herdr plugin's ctrl+space)
-- `f sync`: after a PR merges: reset its repo to main (or rebase newer commits onto it). Flags: `--feature`/`-f` (feature (default: from cwd)), `--background`, `--all` (every feature (launchd, every 30 min): refreshes all; resets wait for the one you're in and busy agents; never pushes)
-- `f sync notes` (plumbing): print sync notes for the agent; --take clears them (the f mod, before each prompt). Flags: `--feature`/`-f` (feature (default: from cwd)), `--take`
+- `f sync`: after a PR merges: reset its repo to main (or rebase newer commits onto it). Flags: `--feature`/`-f` (feature (default: from cwd)), `--all` (every feature (launchd, every 30 min): refreshes all; resets wait for the one you're in and busy agents; never pushes)
+- `f sync notes` (plumbing): print and clear the agent's sync notes (the f mod, before each prompt). Flags: `--feature`/`-f` (feature (default: from cwd))
 - `f tab <key> (c chat · v nvim · a s e r g repos · p prs · x runner · t shell)` (plumbing): focus one of the feature's tabs (cmd+ctrl+<key> in WezTerm)
 - `f runner`: the runner tab: the commands the agent queued, sent to the shell below a key each; results reach it with your next prompt. Flags: `--feature`/`-f` (feature (default: from cwd))
 - `f runner add '<command>'`: queue a command for you to run in the runner tab (the agent). Flags: `--feature`/`-f` (feature (default: from cwd)), `--why`/`-m` (one line: what it's for)

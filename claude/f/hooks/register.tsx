@@ -327,7 +327,7 @@ export const register: Register = on => {
       const res = await f($, ['checkpoint', 'begin'])
       if (res.code !== 0) $.ui.toast(`f checkpoint: ${res.stderr.trim()}`)
     }
-    const notes = await f($, ['sync', 'notes', '--take'])
+    const notes = await f($, ['sync', 'notes'])
     if (notes.code === 0 && notes.stdout.trim()) {
       context.push(`Notes from f since your last turn (re-read files before editing them; read any instruction files named here in full before working in that repo):\n${notes.stdout.trim()}`)
     }

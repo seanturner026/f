@@ -62,6 +62,7 @@ func TestConflicts(t *testing.T) {
 		{Repo: "core", Status: model.PRStatusOpen, Checks: []model.Check{{State: model.CheckFail}}},
 		{Repo: "old", Status: model.PRStatusMerged, Conflicting: true},
 	}
+	model.OnTrunk(conflicted, "main", nil) // as each refresh does: sets Problem
 	if got, want := ciCell(conflicted), "conflict ops · ✗ core"; got != want {
 		t.Errorf("ciCell = %q, want %q", got, want)
 	}

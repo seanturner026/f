@@ -328,3 +328,17 @@ func TestOnTrunk(t *testing.T) {
 		t.Errorf("PRSummary = %q", got)
 	}
 }
+
+func TestActive(t *testing.T) {
+	t.Parallel()
+	prs := []model.PR{
+		{Number: 1, Status: model.PRStatusOpen},
+		{Number: 2, Status: model.PRStatusMerged},
+		{Number: 3, Status: model.PRStatusDraft},
+		{Number: 4, Status: model.PRStatusClosed},
+	}
+	got := model.Active(prs)
+	if len(got) != 2 || got[0].Number != 1 || got[1].Number != 3 {
+		t.Errorf("Active = %+v, want #1 and #3", got)
+	}
+}

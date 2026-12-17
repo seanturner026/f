@@ -302,10 +302,11 @@ func newApp(d deps) *cli.Command {
 					return syncFeature(ctx, d, c.String("feature"), c.Bool("background"))
 				},
 				Commands: []*cli.Command{{
-					Usage:  "print sync notes for the agent; --take clears them (the f mod, before each prompt)",
+					Usage:  "print and clear the agent's sync notes (the f mod, before each prompt)",
 					Name:   "notes",
 					Hidden: true,
-					Flags:  []cli.Flag{featureFlag, &cli.BoolFlag{Name: "take"}},
+					// --take: what mods in sessions started before it went pass; it always took.
+					Flags:  []cli.Flag{featureFlag, &cli.BoolFlag{Name: "take", Hidden: true}},
 					Action: func(ctx context.Context, c *cli.Command) error { return takeSyncNotes(d, c.String("feature")) },
 				}},
 			},
