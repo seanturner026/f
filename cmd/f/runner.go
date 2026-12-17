@@ -500,7 +500,7 @@ func (t *runnerTab) render(s feature.Steps, rows int) string {
 	if len(lines) == 0 {
 		lines = append(lines, dim("No steps. The agent queues them with f runner add."))
 	}
-	footer := []string{dim("⏎ run · a run remaining · s skip · e edit · j/k move · q quit")}
+	footer := []string{dim("⏎: run · a: run remaining · s: skip · e: edit · j/k: move · q: quit")}
 	if t.msg != "" {
 		footer = append(footer, t.msg)
 	}
