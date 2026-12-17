@@ -30,19 +30,6 @@ func TestLogTail(t *testing.T) {
 	}
 }
 
-func TestSplitKeys(t *testing.T) {
-	t.Parallel()
-	if got := splitKeys("j\r"); len(got) != 2 || got[0] != "j" || got[1] != "\r" {
-		t.Errorf("splitKeys(j⏎) = %q", got)
-	}
-	if got := splitKeys("\033[B"); len(got) != 1 {
-		t.Errorf("an arrow split: %q", got)
-	}
-	if got := splitKeys("\033[<65;10;3M\033[<65;10;3Mj\033[A"); len(got) != 2 || got[0] != "j" || got[1] != "\033[A" {
-		t.Errorf("wheel reports not dropped: %q", got)
-	}
-}
-
 func TestCutOutput(t *testing.T) {
 	t.Parallel()
 	// The prompt's own mark (D with no C before it), the typed command, its

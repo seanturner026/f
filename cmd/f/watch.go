@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 	"slices"
 	"strings"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/seanturner026/f/internal/feature"
 	"github.com/seanturner026/f/internal/model"
+	"github.com/seanturner026/f/internal/term"
 	"github.com/seanturner026/f/internal/tracing"
 )
 
@@ -114,9 +114,12 @@ func pushed(before, after map[string]string) bool {
 func watchPRs(ctx context.Context, d deps, name string) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	restore := cbreak()
-	defer restore()
-	keys := readKeys()
+	screen, err := term.Open(false) // no mouse reports: PR and check links stay clickable
+	if err != nil {
+		return err
+	}
+	defer screen.Close()
+	keys := screen.Keys(ctx)
 
 	repos, _ := feature.Repos(d.layout, name)
 	state, _ := feature.LoadState(d.layout, name)
@@ -152,9 +155,9 @@ func watchPRs(ctx context.Context, d deps, name string) error {
 			return nil
 		case k, ok := <-keys:
 			switch {
-			case !ok || k == 'q':
+			case !ok || k == "q":
 				return nil
-			case k == 'r':
+			case k == "r":
 				refresh()
 				if !piWorking(ctx, d, name) { // a merge? bring its repo back onto main
 					if lines, err := reconcileLines(ctx, d, name, false); err == nil && len(lines) > 0 {
@@ -163,7 +166,7 @@ func watchPRs(ctx context.Context, d deps, name string) error {
 					state, _ = feature.LoadState(d.layout, name)
 					stateMod = modTime(feature.StatePath(d.layout, name))
 				}
-			case k == 'f':
+			case k == "f":
 				note = "sending failing checks to the agent…"
 				draw(watchView{name: name, repos: repos, state: state, errs: errs, mode: currentMode(state.PRs, time.Now(), settleUntil), note: note})
 				n, err := sendCIFix(ctx, d, name)
@@ -184,7 +187,7 @@ func watchPRs(ctx context.Context, d deps, name string) error {
 
 		// A new f was installed: run it, so old code doesn't keep saving state.
 		if m := modTime(self); !built.IsZero() && !m.IsZero() && !m.Equal(built) {
-			restore()
+			screen.Close()
 			tracing.Finish(ctx)
 			return syscall.Exec(self, os.Args, os.Environ())
 		}
@@ -221,48 +224,23 @@ func modTime(path string) time.Time {
 	return fi.ModTime()
 }
 
-// cbreak makes single keys readable without echo (output is unchanged) and
-// returns a func that restores the terminal.
-func cbreak() func() {
-	saved, err := stty("-g")
-	if err != nil {
-		return func() {}
-	}
-	_, _ = stty("-icanon", "-echo", "min", "1")
-	fmt.Print("\033[?25l") // hide cursor
-	return func() {
-		_, _ = stty(saved)
-		fmt.Print("\033[?25h")
-	}
-}
-
-func stty(args ...string) (string, error) {
-	cmd := exec.Command("stty", args...)
-	cmd.Stdin = os.Stdin
-	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err
-}
-
-func readKeys() <-chan byte {
-	keys := make(chan byte)
-	go func() {
-		defer close(keys)
-		buf := make([]byte, 1)
-		for {
-			if n, err := os.Stdin.Read(buf); err != nil || n == 0 {
-				return
-			}
-			keys <- buf[0]
-		}
-	}()
-	return keys
-}
-
 func draw(v watchView) {
 	if v.now.IsZero() {
 		v.now = time.Now()
 	}
-	fmt.Print("\033[H\033[2J" + renderWatch(v))
+	rows, _ := term.Size()
+	fmt.Print("\033[H\033[2J" + fit(renderWatch(v), rows))
+}
+
+// fit cuts text to rows lines, saying how many didn't fit: the alternate screen
+// has no scrollback to find them in (rows 0: unknown, no cut).
+func fit(text string, rows int) string {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if rows <= 0 || len(lines) <= rows {
+		return strings.Join(lines, "\n")
+	}
+	cut := lines[:rows-1]
+	return strings.Join(cut, "\n") + "\n" + dim(fmt.Sprintf("… %d more lines: make this pane taller", len(lines)-len(cut)))
 }
 
 type watchView struct {
