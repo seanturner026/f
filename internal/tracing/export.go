@@ -10,7 +10,7 @@ import (
 )
 
 // fileExporter buffers spans and appends them as one OTLP/JSON line each time a
-// root span ends (one line per f run; per poll in long-running f prs --watch).
+// root span ends (one line per f run, or per Unit of a detached one).
 type fileExporter struct {
 	path string
 	mu   sync.Mutex

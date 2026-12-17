@@ -211,3 +211,40 @@ func TestStats(t *testing.T) {
 		}
 	}
 }
+
+func TestDetachedUnitsWriteTheirOwnLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "traces.jsonl")
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(&fileExporter{path: path}))
+	useTracer(t, tp)
+
+	ctx, root := Root(context.Background(), "f prs")
+	_, setup := Start(ctx, "gh pr list")
+	setup.End()
+	ctx = Detach(ctx)
+	for range 2 {
+		uctx, unit := Unit(ctx, "f prs refresh")
+		_, child := Start(uctx, "gh pr list")
+		child.End()
+		unit.End()
+	}
+	root.End() // the command returning: already ended, writes nothing more
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("got %d lines, want 3: the start, then one per unit", len(lines))
+	}
+	for i, want := range []string{"f prs", "f prs refresh", "f prs refresh"} {
+		req, err := decodeLine([]byte(lines[i]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		spans := spansOf(req)
+		if len(spans) != 2 || spans[1].Name != want || len(spans[1].ParentSpanId) != 0 {
+			t.Errorf("line %d: want a %q root with one child, got %v", i, want, spans)
+		}
+	}
+}

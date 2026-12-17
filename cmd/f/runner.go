@@ -15,11 +15,15 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/seanturner026/f/internal/feature"
 	"github.com/seanturner026/f/internal/guard"
 	"github.com/seanturner026/f/internal/herdr"
 	"github.com/seanturner026/f/internal/shell"
 	"github.com/seanturner026/f/internal/term"
+	"github.com/seanturner026/f/internal/tracing"
 )
 
 // What the agent sees of a step's output: the tail, the whole log stays on disk.
@@ -147,6 +151,7 @@ type pending struct {
 	id     int
 	offset int64 // where shell.log was when it was sent
 	at     time.Time
+	span   trace.Span // its own trace, from sent to its exit
 }
 
 func runRunnerTab(ctx context.Context, d deps, name string) error {
@@ -166,6 +171,7 @@ func runRunnerTab(ctx context.Context, d deps, name string) error {
 	if t.shell, err = t.openShell(pane, tab); err != nil {
 		return err
 	}
+	t.ctx = tracing.Detach(ctx) // open for weeks: each step is traced on its own
 	// Taking mouse reports turns the wheel off; the list has no links to click.
 	if t.screen, err = term.Open(true); err != nil {
 		return err
@@ -327,13 +333,15 @@ func (t *runnerTab) send(st feature.Step, force bool) {
 	if fi, err := os.Stat(shellLog(t.d.layout, t.name)); err == nil {
 		offset = fi.Size()
 	}
-	if err := herdr.RunInPane(t.ctx, t.d.run, t.shell, st.Cmd); err != nil {
+	ctx, span := tracing.Unit(t.ctx, "f runner step", attribute.Int("step", st.ID))
+	if err := herdr.RunInPane(ctx, t.d.run, t.shell, st.Cmd); err != nil {
+		tracing.End(span, err)
 		t.batch = false
 		t.msg = red(err.Error())
 		return
 	}
 	t.cursor = st.ID
-	t.running = &pending{id: st.ID, offset: offset, at: time.Now()}
+	t.running = &pending{id: st.ID, offset: offset, at: time.Now(), span: span}
 }
 
 // poll finishes the running step once the shell marks its end: records the
@@ -346,6 +354,11 @@ func (t *runnerTab) poll() bool {
 		return false
 	}
 	t.running = nil
+	var failed error
+	if exit != 0 {
+		failed = fmt.Errorf("exit %d", exit)
+	}
+	tracing.End(p.span, failed)
 	l := t.d.layout
 	run := feature.StepRun{Exit: exit, At: p.at, Log: feature.StepLogPath(l, t.name, p.id)}
 	_ = os.WriteFile(run.Log, []byte(out), 0o644)
