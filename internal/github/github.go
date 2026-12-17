@@ -137,25 +137,33 @@ func ListPRs(ctx context.Context, r Runner, dir, repo, branch string) ([]model.P
 	return prs, nil
 }
 
-// NamedPRs returns your recent PRs (any state) whose head branch owns says is
-// the feature's and that known doesn't have: ones opened outside its stack.
-// It lists numbers and branches only (all fields for 100 PRs is too big a
-// query for GitHub on a busy repo), then views the few it keeps.
-func NamedPRs(ctx context.Context, r Runner, dir, repo string, owns func(branch string) bool, known []model.PR) ([]model.PR, error) {
+// PRRef is a PR as YourPRs lists it: enough to pick it, not to show it.
+type PRRef struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+	Head   string `json:"headRefName"`
+}
+
+// YourPRs lists your 100 most recent PRs in the repo checked out in dir (any
+// state). Numbers and branches only: all fields for 100 PRs is too big a query
+// for GitHub on a busy repo.
+func YourPRs(ctx context.Context, r Runner, dir string) ([]PRRef, error) {
 	out, err := r.Run(ctx, dir, "gh", "pr", "list", "--author", "@me", "--state", "all", "--limit", "100", "--json", "number,url,headRefName")
 	if err != nil {
 		return nil, fmt.Errorf("list your PRs: %w", err)
 	}
-	var listed []struct {
-		Number int    `json:"number"`
-		URL    string `json:"url"`
-		Head   string `json:"headRefName"`
-	}
+	var listed []PRRef
 	if err := json.Unmarshal([]byte(out), &listed); err != nil {
 		return nil, fmt.Errorf("list your PRs: decode: %w", err)
 	}
+	return listed, nil
+}
+
+// NamedPRs views the PRs of yours (YourPRs) whose head branch owns says is
+// the feature's and that known doesn't have: ones opened outside its stack.
+func NamedPRs(ctx context.Context, r Runner, dir, repo string, yours []PRRef, owns func(branch string) bool, known []model.PR) ([]model.PR, error) {
 	var prs []model.PR
-	for _, l := range listed {
+	for _, l := range yours {
 		if !owns(l.Head) || slices.ContainsFunc(known, func(p model.PR) bool { return p.Number == l.Number }) {
 			continue
 		}

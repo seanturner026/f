@@ -2,6 +2,7 @@ package feature
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -79,6 +80,16 @@ func PRs(ctx context.Context, r Runner, l Layout, name string) (prs []model.PR, 
 		go func() {
 			defer wg.Done()
 			dir := RepoDir(l, name, repo)
+			// Needed only after the lookups below, but it doesn't depend on them: start it now.
+			type listed struct {
+				prs []github.PRRef
+				err error
+			}
+			yours := make(chan listed, 1)
+			go func() {
+				prs, err := github.YourPRs(ctx, r, dir)
+				yours <- listed{prs, err}
+			}()
 			if l.Stacked(repo) {
 				results[i], failures[i] = github.RepoPRs(ctx, r, dir, repo, name)
 			} else {
@@ -96,8 +107,9 @@ func PRs(ctx context.Context, r Runner, l Layout, name string) (prs []model.PR, 
 						known = append(known, p)
 					}
 				}
-				extra, err := github.NamedPRs(ctx, r, dir, repo, owns, known)
-				results[i], failures[i] = append(known, extra...), err
+				y := <-yours
+				extra, err := github.NamedPRs(ctx, r, dir, repo, y.prs, owns, known)
+				results[i], failures[i] = append(known, extra...), errors.Join(y.err, err)
 			}
 			trunk := git.DefaultBranch(ctx, r, dir)
 			model.OnTrunk(results[i], trunk, func(oid string) bool { return git.Landed(ctx, r, dir, oid, "origin/"+trunk) })
