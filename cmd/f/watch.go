@@ -228,7 +228,19 @@ func draw(v watchView) {
 	if v.now.IsZero() {
 		v.now = time.Now()
 	}
-	fmt.Print("\033[H\033[2J" + renderWatch(v))
+	rows, _ := term.Size()
+	fmt.Print("\033[H\033[2J" + fit(renderWatch(v), rows))
+}
+
+// fit cuts text to rows lines, saying how many didn't fit: the alternate screen
+// has no scrollback to find them in (rows 0: unknown, no cut).
+func fit(text string, rows int) string {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if rows <= 0 || len(lines) <= rows {
+		return strings.Join(lines, "\n")
+	}
+	cut := lines[:rows-1]
+	return strings.Join(cut, "\n") + "\n" + dim(fmt.Sprintf("… %d more lines: make this pane taller", len(lines)-len(cut)))
 }
 
 type watchView struct {

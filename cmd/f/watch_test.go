@@ -126,3 +126,17 @@ tf
 		t.Error("open PR without checks should say so")
 	}
 }
+
+func TestFit(t *testing.T) {
+	t.Parallel()
+	text := "a\nb\nc\nd\n"
+	if got := fit(text, 10); got != "a\nb\nc\nd" {
+		t.Errorf("fits: %q", got)
+	}
+	if got := fit(text, 0); got != "a\nb\nc\nd" {
+		t.Errorf("unknown size: %q", got)
+	}
+	if got := fit(text, 3); !strings.HasPrefix(got, "a\nb\n") || !strings.Contains(got, "2 more lines") || strings.Count(got, "\n") != 2 {
+		t.Errorf("cut: %q", got)
+	}
+}
