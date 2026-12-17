@@ -14,12 +14,12 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"github.com/seanturner026/f/internal/feature"
 	"github.com/seanturner026/f/internal/guard"
 	"github.com/seanturner026/f/internal/herdr"
 	"github.com/seanturner026/f/internal/shell"
+	"github.com/seanturner026/f/internal/term"
 )
 
 // What the agent sees of a step's output: the tail, the whole log stays on disk.
@@ -138,6 +138,7 @@ type runnerTab struct {
 	cursor  int    // a step ID
 	msg     string // the last action's result, under the list
 	running *pending
+	screen  *term.Screen
 	batch   bool // a: send the next open step when this one succeeds
 }
 
@@ -165,17 +166,18 @@ func runRunnerTab(ctx context.Context, d deps, name string) error {
 	if t.shell, err = t.openShell(pane, tab); err != nil {
 		return err
 	}
-	restore, err := rawTerminal()
-	if err != nil {
+	// Taking mouse reports turns the wheel off; the list has no links to click.
+	if t.screen, err = term.Open(true); err != nil {
 		return err
 	}
-	defer restore()
-	fmt.Print(listScreen)
-	defer fmt.Print(leaveListScreen)
+	defer t.screen.Close()
+	keys := t.screen.Keys(ctx)
+	tick := time.NewTicker(runnerPoll)
+	defer tick.Stop()
 
 	var seen time.Time
 	draw := true
-	for ctx.Err() == nil {
+	for {
 		if fi, err := os.Stat(feature.StepsPath(d.layout, name)); err == nil && !fi.ModTime().Equal(seen) {
 			seen, draw = fi.ModTime(), true
 		}
@@ -188,56 +190,26 @@ func runRunnerTab(ctx context.Context, d deps, name string) error {
 		}
 		t.fixCursor(s)
 		if draw {
-			rows, cols := termSize()
+			rows, cols := term.Size()
 			fmt.Print("\033[H\033[2J" + strings.ReplaceAll(t.render(s, rows, cols), "\n", "\r\n"))
 			draw = false
 		}
-		keys := splitKeys(readKey())
-		if len(keys) == 0 {
-			continue
-		}
-		draw = true
-		for _, key := range keys {
-			if key == "q" {
+		select {
+		case <-ctx.Done():
+			return nil
+		case key, ok := <-keys:
+			if !ok || key == "q" {
 				return nil
 			}
-			if s, err = feature.LoadSteps(d.layout, name); err != nil {
-				return err
-			}
 			t.handle(key, s)
+			draw = true
+		case <-tick.C:
 		}
 	}
-	return nil
 }
 
-// The list draws on the alternate screen (no scrollback to wheel through) and
-// takes mouse reports, so a wheel over it reaches splitKeys, which drops it.
-const (
-	listScreen      = "\033[?1049h\033[?1000h\033[?1006h\033[?25l"
-	leaveListScreen = "\033[?1000l\033[?1006l\033[?1049l\033[?25h"
-)
-
-// csi matches one escape sequence: an arrow ("\033[A") or an SGR mouse report.
-var csi = regexp.MustCompile(`^\033\[[0-?]*[ -/]*[@-~]`)
-
-// splitKeys splits one read into key presses: typed ahead, or sent by Herdr
-// at once. An escape sequence (an arrow) is one key; mouse reports are dropped.
-func splitKeys(in string) []string {
-	var keys []string
-	for in != "" {
-		if seq := csi.FindString(in); seq != "" {
-			if !strings.HasPrefix(seq, "\033[<") {
-				keys = append(keys, seq)
-			}
-			in = in[len(seq):]
-			continue
-		}
-		r, size := utf8.DecodeRuneInString(in)
-		keys = append(keys, string(r))
-		in = in[size:]
-	}
-	return keys
-}
+// runnerPoll is how often the list looks for new steps and a running step's end.
+const runnerPoll = 200 * time.Millisecond
 
 // openShell finds the shell pane under this one: the runner shell it started
 // before, else another pane in the tab (Herdr restores it as a bare shell), else
@@ -445,13 +417,11 @@ func (t *runnerTab) edit(st feature.Step) {
 		return
 	}
 	editor := cmp.Or(os.Getenv("VISUAL"), os.Getenv("EDITOR"), "nvim")
-	_, _ = stty("sane")
-	fmt.Print(leaveListScreen)
+	resume := t.screen.Suspend()
 	c := exec.Command("sh", "-c", editor+` "$1"`, "editor", file)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	err := c.Run()
-	_, _ = rawTerminal()
-	fmt.Print(listScreen)
+	resume()
 	if err != nil {
 		t.msg = red("edit: " + err.Error())
 		return
@@ -691,21 +661,6 @@ func clip(s string, n int) string {
 	return s
 }
 
-// termSize is the terminal's rows and columns (0 if unknown: no fitting).
-func termSize() (rows, cols int) {
-	out, err := stty("size")
-	if err != nil {
-		return 0, 0
-	}
-	f := strings.Fields(out)
-	if len(f) != 2 {
-		return 0, 0
-	}
-	rows, _ = strconv.Atoi(f[0])
-	cols, _ = strconv.Atoi(f[1])
-	return rows, cols
-}
-
 // stepNote is what the agent reads about a run, with the user's next prompt.
 func stepNote(st feature.Step, run feature.StepRun, out string) string {
 	var b strings.Builder
@@ -747,28 +702,4 @@ func logTail(log string, lines, max int) string {
 		return "(no output)"
 	}
 	return text
-}
-
-// rawTerminal reads keys one at a time without echo, returning from a read
-// after 0.2s without input (readKey: ""), so the list can refresh.
-func rawTerminal() (restore func(), err error) {
-	saved, err := stty("-g")
-	if err != nil {
-		return nil, fmt.Errorf("terminal: %w", err)
-	}
-	if _, err := stty("-icanon", "-echo", "min", "0", "time", "2"); err != nil {
-		return nil, fmt.Errorf("terminal: %w", err)
-	}
-	return func() { _, _ = stty(saved) }, nil
-}
-
-// readKey returns the next key press ("\033[A" for an arrow), or "" after the
-// read times out.
-func readKey() string {
-	buf := make([]byte, 256) // a fast wheel sends many mouse reports at once
-	n, err := os.Stdin.Read(buf)
-	if err != nil && !errors.Is(err, io.EOF) {
-		time.Sleep(200 * time.Millisecond)
-	}
-	return string(buf[:n])
 }
