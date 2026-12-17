@@ -133,9 +133,12 @@ func watchPRs(ctx context.Context, d deps, name string) error {
 		stateMod    = modTime(feature.StatePath(d.layout, name))
 		heads       = remoteHeads(ctx, d, name, repos, state.PRs)
 	)
+	ctx = tracing.Detach(ctx) // open for weeks: each refresh and key is traced on its own
 	refresh := func() {
 		draw(watchView{name: name, repos: repos, state: state, errs: errs, mode: currentMode(state.PRs, time.Now(), settleUntil), note: "refreshing…"})
+		ctx, span := tracing.Unit(ctx, "f prs refresh")
 		s, e, err := feature.RefreshPRs(ctx, d.run, d.layout, name)
+		tracing.End(span, err)
 		lastPoll, errs, note = time.Now(), e, ""
 		if err != nil {
 			note = red(err.Error())
@@ -159,17 +162,23 @@ func watchPRs(ctx context.Context, d deps, name string) error {
 				return nil
 			case k == "r":
 				refresh()
+				ctx, span := tracing.Unit(ctx, "f prs sync")
+				var err error
 				if !piWorking(ctx, d, name) { // a merge? bring its repo back onto main
-					if lines, err := reconcileLines(ctx, d, name, false); err == nil && len(lines) > 0 {
+					var lines []string
+					if lines, err = reconcileLines(ctx, d, name, false); err == nil && len(lines) > 0 {
 						note = strings.Join(lines, "\n")
 					}
 					state, _ = feature.LoadState(d.layout, name)
 					stateMod = modTime(feature.StatePath(d.layout, name))
 				}
+				tracing.End(span, err)
 			case k == "f":
 				note = "sending failing checks to the agent…"
 				draw(watchView{name: name, repos: repos, state: state, errs: errs, mode: currentMode(state.PRs, time.Now(), settleUntil), note: note})
+				ctx, span := tracing.Unit(ctx, "f ci fix")
 				n, err := sendCIFix(ctx, d, name)
+				tracing.End(span, err)
 				state, _ = feature.LoadState(d.layout, name) // sendCIFix refreshed it
 				stateMod, lastPoll = modTime(feature.StatePath(d.layout, name)), time.Now()
 				switch {

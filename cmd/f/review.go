@@ -17,6 +17,7 @@ import (
 	"github.com/seanturner026/f/internal/git"
 	"github.com/seanturner026/f/internal/herdr"
 	"github.com/seanturner026/f/internal/term"
+	"github.com/seanturner026/f/internal/tracing"
 )
 
 // reviewView is one thing a review tab can show, as tuicr's range arguments.
@@ -59,6 +60,9 @@ func review(ctx context.Context, d deps, repo string) error {
 	dir := feature.RepoDir(d.layout, name, repo)
 	vis := watchVisibility(ctx)
 	view := featureView(ctx, d, dir)
+	// Open for weeks, checking git every few seconds while on screen: tracing
+	// that would only fill memory (a run's spans are written when it ends).
+	ctx, d.run = tracing.Detach(ctx), d.untraced()
 	for ctx.Err() == nil {
 		if _, err := os.Stat(dir); err != nil {
 			waitScreen(ctx, vis, repo+": f is still setting up this worktree.")

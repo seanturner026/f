@@ -4,6 +4,7 @@
 package tracing
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -61,11 +62,25 @@ func Shutdown() { once.Do(func() { shutdown() }) }
 // that started this one passed it (ChildEnv).
 func Root(ctx context.Context, name string) (context.Context, trace.Span) {
 	ctx = propagation.TraceContext{}.Extract(ctx, envCarrier{})
-	caller := os.Getenv("F_CALLER")
-	if caller == "" {
-		caller = "shell"
-	}
-	return tracer.Start(ctx, name, trace.WithAttributes(attribute.String("f.caller", caller)))
+	return tracer.Start(ctx, name, trace.WithAttributes(callerAttr()))
+}
+
+func callerAttr() attribute.KeyValue {
+	return attribute.String("f.caller", cmp.Or(os.Getenv("F_CALLER"), "shell"))
+}
+
+// Detach ends the run's root span now, for a command that stays open (a tab):
+// a run's spans are written when its root ends, so they'd pile up in memory
+// for as long as the tab is open. Trace its work after this with Unit.
+func Detach(ctx context.Context) context.Context {
+	trace.SpanFromContext(ctx).End()
+	return trace.ContextWithSpan(ctx, noop.Span{})
+}
+
+// Unit starts a trace of its own for one piece of a detached command's work:
+// a refresh, a step.
+func Unit(ctx context.Context, name string, attrs ...attribute.KeyValue) (context.Context, trace.Span) {
+	return tracer.Start(ctx, name, trace.WithNewRoot(), trace.WithAttributes(append(attrs, callerAttr())...))
 }
 
 // Finish ends the span in ctx (the root, in practice) and writes everything:
