@@ -601,7 +601,7 @@ func (t *runnerTab) details(st feature.Step, width int) []string {
 		}
 	}
 	if st.Why != "" {
-		add(st.Why, dim)
+		add(st.Why, func(s string) string { return s })
 	}
 	if st.EditedFrom != "" {
 		add("edited from: "+st.EditedFrom, dim)
