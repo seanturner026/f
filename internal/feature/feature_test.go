@@ -145,31 +145,6 @@ func TestSync(t *testing.T) {
 	}
 }
 
-func TestSyncMigratesLegacyGoal(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name, agents, wantGoal string
-	}{
-		{name: "real goal kept", agents: "# Feature: feat\n\n## Goal\n\nship it\n\n## Repos\n", wantGoal: "ship it"},
-		{name: "legacy placeholder is not a goal", agents: "# Feature: feat\n\n## Goal\n\n_TBD: set from the first prompt._\n\n## Repos\n", wantGoal: ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			l := newLayout(t, "feat", "argocd")
-			if err := os.WriteFile(feature.AgentsMDPath(l, "feat"), []byte(tt.agents), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			info, err := feature.Sync(l, "feat", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if info.Goal != tt.wantGoal {
-				t.Errorf("goal = %q, want %q", info.Goal, tt.wantGoal)
-			}
-		})
-	}
-}
-
 func TestPRs(t *testing.T) {
 	t.Parallel()
 	l := newLayout(t, "feat", "argocd", "infra")

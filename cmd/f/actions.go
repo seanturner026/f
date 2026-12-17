@@ -14,8 +14,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"go.opentelemetry.io/otel/attribute"
-
 	"github.com/seanturner026/f/internal/agent"
 	"github.com/seanturner026/f/internal/beads"
 	"github.com/seanturner026/f/internal/feature"
@@ -66,23 +64,7 @@ func resolve(d deps, explicit string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return name, ensureInfo(d, name)
-}
-
-// ensureInfo writes .context/feature.json for features created before it existed.
-func ensureInfo(d deps, name string) error {
-	if _, err := os.Stat(feature.InfoPath(d.layout, name)); err == nil {
-		return nil
-	}
-	_, err := feature.Sync(d.layout, name, "")
-	return err
-}
-
-// refreshInfo rewrites feature.json and AGENTS.md (keeping the goal) when a
-// feature is opened, so template and repo changes reach existing features.
-func refreshInfo(d deps, name string) error {
-	_, err := feature.Sync(d.layout, name, "")
-	return err
+	return name, nil
 }
 
 // goal prints the feature's goal, or sets it (regenerating AGENTS.md).
@@ -128,12 +110,6 @@ func start(ctx context.Context, d deps, name string, repos []string) error {
 		if create {
 			return start(ctx, d, picked, nil)
 		}
-		_, _ = feature.SetFlagged(d.layout, picked, false, false)
-		if err := refreshInfo(d, picked); err != nil {
-			return err
-		}
-		ensureIssue(ctx, d, picked)
-		syncInBackground(ctx, picked)
 		return reopen(ctx, d, picked)
 	}
 	if err := checkName(name); err != nil {
@@ -141,12 +117,6 @@ func start(ctx context.Context, d deps, name string, repos []string) error {
 	}
 	if feature.Exists(d.layout, name) {
 		tracing.Rename(ctx, "f open")
-		_, _ = feature.SetFlagged(d.layout, name, false, false)
-		if err := refreshInfo(d, name); err != nil {
-			return err
-		}
-		ensureIssue(ctx, d, name)
-		syncInBackground(ctx, name)
 		return reopen(ctx, d, name)
 	}
 
@@ -211,35 +181,22 @@ func setupInBackground(ctx context.Context, d deps, name string, repos []string)
 // issue, and tell the agent what's ready (or failed) with its next prompt. It waits
 // for it before a run (state.json "setup").
 func setup(ctx context.Context, d deps, name string, repos []string) error {
-	errs := make([]error, len(repos))
-	var wg sync.WaitGroup
-	var agentsMD sync.Mutex // Sync rewrites AGENTS.md: one at a time
-	for i, repo := range repos {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			ctx, span := tracing.Start(ctx, "setup repo", attribute.String("repo", repo))
-			defer func() { tracing.End(span, errs[i]) }()
-			_, _, errs[i] = feature.AddRepo(ctx, d.run, d.layout, name, repo)
-			if errs[i] == nil {
-				agentsMD.Lock()
-				_, errs[i] = feature.Sync(d.layout, name, "") // its instructions file, for AGENTS.md
-				agentsMD.Unlock()
-			}
-			_ = feature.FinishSetup(d.layout, name, repo) // progress for the agent's "setting up (n/m)"
-		}()
-	}
-	wg.Wait()
+	added := addWorktrees(ctx, d, name, repos, func(a *addedRepo) {
+		if a.err == nil {
+			_, a.err = feature.Sync(d.layout, name, "") // its instructions file, for AGENTS.md
+		}
+		_ = feature.FinishSetup(d.layout, name, a.repo) // progress for the agent's "setting up (n/m)"
+	})
 	var ready, notes []string
-	for i, repo := range repos {
-		if errs[i] != nil {
-			notes = append(notes, fmt.Sprintf("couldn't set up %s: %v (retry: f add %s)", repo, errs[i], repo))
+	for _, a := range added {
+		if a.err != nil {
+			notes = append(notes, fmt.Sprintf("couldn't set up %s: %v (retry: f add %s)", a.repo, a.err, a.repo))
 			continue
 		}
-		if file := feature.InstructionFile(d.layout, name, repo); file != "" {
-			ready = append(ready, fmt.Sprintf("%s/ (instructions: %s)", repo, file))
+		if file := feature.InstructionFile(d.layout, name, a.repo); file != "" {
+			ready = append(ready, fmt.Sprintf("%s/ (instructions: %s)", a.repo, file))
 		} else {
-			ready = append(ready, repo+"/")
+			ready = append(ready, a.repo+"/")
 		}
 	}
 	if len(ready) > 0 {
@@ -281,39 +238,54 @@ func setupWait(ctx context.Context, d deps) error {
 	}
 }
 
+// addRepos adds repos' worktrees right away, saying how each went.
 func addRepos(ctx context.Context, d deps, name string, repos []string) error {
 	info("  fetching %s", strings.Join(repos, ", "))
-	type added struct {
-		result feature.AddResult
-		base   string
-		err    error
-	}
-	// Repos are independent clones: fetch and add worktrees concurrently.
-	out := make([]added, len(repos))
-	var wg sync.WaitGroup
-	for i, repo := range repos {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			r, base, err := feature.AddRepo(ctx, d.run, d.layout, name, repo)
-			out[i] = added{r, base, err}
-		}()
-	}
-	wg.Wait()
 	var errs []error
-	for i, repo := range repos {
-		switch a := out[i]; {
-		case a.err != nil:
+	for _, a := range addWorktrees(ctx, d, name, repos, nil) {
+		switch a.result {
+		case feature.AddedNewBranch:
+			ok("  %s: worktree on new branch %s (from %s)", a.repo, name, a.base)
+		case feature.AddedExistingBranch:
+			ok("  %s: worktree on existing branch %s", a.repo, name)
+		case feature.AlreadyPresent:
+			info("  %s: already present", a.repo)
+		}
+		if a.err != nil {
 			errs = append(errs, a.err)
-		case a.result == feature.AddedNewBranch:
-			ok("  %s: worktree on new branch %s (from %s)", repo, name, a.base)
-		case a.result == feature.AddedExistingBranch:
-			ok("  %s: worktree on existing branch %s", repo, name)
-		case a.result == feature.AlreadyPresent:
-			info("  %s: already present", repo)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// addedRepo is how adding one repo's worktree went.
+type addedRepo struct {
+	repo   string
+	result feature.AddResult
+	base   string // what a new branch started from
+	err    error
+}
+
+// addWorktrees adds repos' worktrees all at once (independent clones: their
+// fetches overlap). done, if set, runs as each one finishes, one at a time.
+func addWorktrees(ctx context.Context, d deps, name string, repos []string, done func(*addedRepo)) []addedRepo {
+	out := make([]addedRepo, len(repos))
+	var wg sync.WaitGroup
+	var one sync.Mutex
+	for i, repo := range repos {
+		wg.Go(func() {
+			a := &out[i]
+			a.repo = repo
+			a.result, a.base, a.err = feature.AddRepo(ctx, d.run, d.layout, name, repo)
+			if done != nil {
+				one.Lock()
+				done(a)
+				one.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return out
 }
 
 // addRunnerTab gives the feature's open workspace a runner tab if it predates them.
@@ -335,11 +307,17 @@ func featureRepos(d deps, name string) ([]string, error) {
 	return feature.Repos(d.layout, name)
 }
 
-// launch runs the agent for the feature: in its own Herdr workspace when
-// called from inside Herdr, otherwise right here in this terminal.
 // reopen opens an existing feature (resuming its agent if it was asleep),
 // then puts the least recently opened idle agents beyond maxLiveAgents to sleep.
+// Its feature.json and AGENTS.md are rewritten first (keeping the goal), so
+// template and repo changes reach it.
 func reopen(ctx context.Context, d deps, name string) error {
+	_, _ = feature.SetFlagged(d.layout, name, false, false)
+	if _, err := feature.Sync(d.layout, name, ""); err != nil {
+		return err
+	}
+	ensureIssue(ctx, d, name)
+	syncInBackground(ctx, name)
 	_ = feature.MarkOpened(d.layout, name)
 	if err := launch(ctx, d, name, true); err != nil {
 		return err
@@ -350,6 +328,8 @@ func reopen(ctx context.Context, d deps, name string) error {
 	return nil
 }
 
+// launch runs the agent for the feature: in its own Herdr workspace when
+// called from inside Herdr, otherwise right here in this terminal.
 func launch(ctx context.Context, d deps, name string, reopen bool) error {
 	dir := feature.Dir(d.layout, name)
 	chat := agent.For(name, dir, reopen)
@@ -627,8 +607,6 @@ func printPRs(d deps, name string, list []model.PR, errs map[string]error) {
 			conflict := ""
 			if p.Problem != "" {
 				conflict = red(" " + p.Problem)
-			} else if p.Status.IsActive() && p.Conflicting {
-				conflict = red(" conflicts with " + p.Base) // cached before Problem existed
 			}
 			status := string(p.Status)
 			if p.Pending() {

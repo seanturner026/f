@@ -179,8 +179,8 @@ func (t *tail) Write(p []byte) (int, error) {
 // rangeHasCommits reports whether a live view's base...HEAD has any commits.
 func rangeHasCommits(ctx context.Context, d deps, dir string, view reviewView) bool {
 	base, _, _ := strings.Cut(view.args[1], "...")
-	n, err := d.run.Run(ctx, dir, "git", "rev-list", "--count", base+"..HEAD")
-	return err != nil || strings.TrimSpace(n) != "0" // unsure: let tuicr decide
+	n, err := git.CommitsAhead(ctx, d.run, dir, base)
+	return err != nil || n > 0 // unsure: let tuicr decide
 }
 
 // turnsRefFile is the file of the worktree's TurnsRef: f checkpoint end
