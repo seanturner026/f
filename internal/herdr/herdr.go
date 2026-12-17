@@ -149,12 +149,19 @@ const (
 	prsCommand = "f prs --watch"
 )
 
+// The steps tab: commands the agent queued for you to run (f steps).
+const (
+	stepsTab     = "steps"
+	stepsCommand = "f steps"
+)
+
 // Tab keys: cmd+ctrl+<key> focuses the tab (WezTerm → ctrl+alt → `f tab
 // <key>`), and each label starts with its key ("a:argocd") as a reminder.
 const (
 	keyChat  = "c"
 	keyNvim  = "v"
 	keyPRs   = "p"
+	keySteps = "x"
 	keyShell = "t"
 )
 
@@ -182,7 +189,7 @@ func splitLabel(label string) (key, name string) {
 func reviewCommand(repo string) string { return "f review " + shell.Quote(repo) }
 
 // OpenWorkspace focuses the workspace labelled label, or creates it in dir with
-// tabs: chat (the agent) · nvim · one review tab per repo · prs · shell.
+// tabs: chat (the agent) · nvim · one review tab per repo · prs · steps · shell.
 // An existing workspace gets its stopped tabs restarted (ReviveWorkspace).
 func OpenWorkspace(ctx context.Context, r Runner, label, dir string, repos []string, chat agent.Command) (OpenResult, error) {
 	if id, err := FindWorkspace(ctx, r, label); err != nil {
@@ -222,6 +229,9 @@ func OpenWorkspace(ctx context.Context, r Runner, label, dir string, repos []str
 		}
 	}
 	if err := tabRunning(ctx, r, ws, dir, tabLabel(keyPRs, prsTab), prsCommand); err != nil {
+		return "", err
+	}
+	if err := tabRunning(ctx, r, ws, dir, tabLabel(keySteps, stepsTab), stepsCommand); err != nil {
 		return "", err
 	}
 	if err := call(ctx, r, nil, "tab", "create", "--workspace", ws, "--cwd", dir, "--label", tabLabel(keyShell, "shell")); err != nil {
@@ -264,6 +274,8 @@ func tabCommand(label string, repos []string) string {
 		return "nvim"
 	case name == prsTab:
 		return prsCommand
+	case name == stepsTab:
+		return stepsCommand
 	case slices.Contains(repos, name):
 		return reviewCommand(name)
 	}
@@ -361,6 +373,33 @@ func ReviveWorkspace(ctx context.Context, r Runner, ws, label string, repos []st
 		n++
 	}
 	return n, nil
+}
+
+// AddStepsTab adds the steps tab to workspace ws if it has none (workspaces
+// from before it), before the shell tab. Reports whether it added one.
+func AddStepsTab(ctx context.Context, r Runner, c Caller, ws, dir string) (bool, error) {
+	tabs, err := listTabs(ctx, r, ws)
+	if err != nil {
+		return false, err
+	}
+	for _, t := range tabs {
+		if _, name := splitLabel(t.Label); name == stepsTab {
+			return false, nil
+		}
+	}
+	id, err := tabRunningID(ctx, r, ws, dir, tabLabel(keySteps, stepsTab), stepsCommand)
+	if err != nil {
+		return false, err
+	}
+	for i, t := range tabs {
+		if _, name := splitLabel(t.Label); name == "shell" {
+			if err := c.Call(ctx, "tab.move", map[string]any{"tab_id": id, "insert_index": i}, nil); err != nil {
+				return true, fmt.Errorf("move steps tab: %w", err)
+			}
+			break
+		}
+	}
+	return true, nil
 }
 
 // FeatureWorkspaces returns the IDs of open workspaces labelled with one of
