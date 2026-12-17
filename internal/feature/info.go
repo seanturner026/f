@@ -85,11 +85,8 @@ func Sync(l Layout, name, goal string) (Info, error) {
 	}
 	info, err := UpdateInfo(l, name, func(info *Info) {
 		info.Name, info.Root, info.Repos = name, Dir(l, name), repos
-		switch {
-		case goal != "":
+		if goal != "" {
 			info.Goal = goal
-		case info.Goal == "":
-			info.Goal = ExistingGoal(AgentsMDPath(l, name)) // migrate older features
 		}
 	})
 	if err != nil {

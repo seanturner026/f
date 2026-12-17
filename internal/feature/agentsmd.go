@@ -12,9 +12,6 @@ import (
 // it from the first prompt).
 const GoalPlaceholder = "_Not set yet: the first chat prompt becomes the goal._"
 
-// legacyPlaceholder is what older AGENTS.md files used.
-const legacyPlaceholder = "_TBD: set from the first prompt._"
-
 var agentsTmpl = template.Must(template.New("agents").Parse(`# Feature: {{.Name}}
 
 ## Goal
@@ -96,22 +93,4 @@ func writeClaudeMD(l Layout, name string, repos []agentsRepo) error {
 		return fmt.Errorf("write CLAUDE.md: %w", err)
 	}
 	return nil
-}
-
-// ExistingGoal returns the "## Goal" section of an AGENTS.md ("" if missing
-// or still a placeholder). Used to migrate features from before feature.json.
-func ExistingGoal(path string) string {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	_, after, found := strings.Cut(string(raw), "## Goal\n")
-	if !found {
-		return ""
-	}
-	goal, _, _ := strings.Cut(after, "\n## ")
-	if goal = strings.TrimSpace(goal); goal == GoalPlaceholder || goal == legacyPlaceholder {
-		return ""
-	}
-	return goal
 }

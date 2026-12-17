@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -154,7 +153,6 @@ const (
 const (
 	runnerTab     = "runner"
 	runnerCommand = "f runner"
-	legacyRunner  = "steps" // its name before
 )
 
 // Tab keys: cmd+ctrl+<key> focuses the tab (WezTerm → ctrl+alt → `f tab
@@ -179,7 +177,7 @@ func tabLabel(key, name string) string {
 }
 
 // splitLabel returns a tab label's key and name ("a:argocd" → "a", "argocd");
-// labels from before keys have no key.
+// repo tabs past repoKeys have none.
 func splitLabel(label string) (key, name string) {
 	if k, n, ok := strings.Cut(label, ":"); ok && len(k) == 1 {
 		return k, n
@@ -387,17 +385,9 @@ func AddRunnerTab(ctx context.Context, r Runner, c Caller, ws, dir string) (bool
 	if err != nil {
 		return false, err
 	}
-	for _, t := range tabs {
-		switch _, name := splitLabel(t.Label); name {
-		case runnerTab:
-			return false, nil
-		case legacyRunner:
-			if err := call(ctx, r, nil, "tab", "close", t.ID); err != nil {
-				return false, fmt.Errorf("close %s tab: %w", t.Label, err)
-			}
-		}
+	if findTab(tabs, keyRunner) != "" {
+		return false, nil
 	}
-	tabs = slices.DeleteFunc(tabs, func(t tab) bool { _, name := splitLabel(t.Label); return name == legacyRunner })
 	id, err := tabRunningID(ctx, r, ws, dir, tabLabel(keyRunner, runnerTab), runnerCommand)
 	if err != nil {
 		return false, err
@@ -637,12 +627,8 @@ func PromptAgent(ctx context.Context, r Runner, dir, text string) error {
 	return fmt.Errorf("%s: %w", dir, ErrNoAgent)
 }
 
-// legacyNames finds tabs by name in workspaces made before tab keys.
-var legacyNames = map[string]string{keyChat: "chat", keyNvim: "nvim", keyPRs: prsTab, keyShell: "shell"}
-
 // FocusTab focuses the focused workspace's tab for key: the tab labelled
-// "<key>:…". Older workspaces without keys: by name, or for a repo key the
-// nth tab that isn't chat/nvim/prs/shell. A missing tab is a no-op.
+// "<key>:…". A missing tab is a no-op.
 func FocusTab(ctx context.Context, r Runner, key string) error {
 	workspaces, err := listWorkspaces(ctx, r)
 	if err != nil {
@@ -688,32 +674,8 @@ func BackToChat(ctx context.Context, r Runner) error {
 }
 
 func findTab(tabs []tab, key string) string {
-	keyed := false
 	for _, t := range tabs {
-		k, _ := splitLabel(t.Label)
-		if k == key {
-			return t.ID
-		}
-		keyed = keyed || k != ""
-	}
-	if keyed {
-		return "" // a workspace with keys just has no such tab
-	}
-	if name, ok := legacyNames[key]; ok {
-		for _, t := range tabs {
-			if t.Label == name {
-				return t.ID
-			}
-		}
-		return ""
-	}
-	n := slices.Index(repoKeys, key) + 1 // 0: not a repo key
-	roles := slices.Collect(maps.Values(legacyNames))
-	for _, t := range tabs {
-		if slices.Contains(roles, t.Label) {
-			continue
-		}
-		if n--; n == 0 {
+		if k, _ := splitLabel(t.Label); k == key {
 			return t.ID
 		}
 	}

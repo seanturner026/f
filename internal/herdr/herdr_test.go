@@ -257,7 +257,6 @@ func (r *focusRunner) Run(_ context.Context, _, _ string, args ...string) (strin
 
 func TestFocusTab(t *testing.T) {
 	keyed := `{"result":{"tabs":[{"tab_id":"t1","label":"c:chat"},{"tab_id":"t2","label":"v:nvim"},{"tab_id":"t3","label":"a:argocd"},{"tab_id":"t4","label":"s:tf"},{"tab_id":"t5","label":"p:prs"},{"tab_id":"t6","label":"t:shell"}]}}`
-	legacy := `{"result":{"tabs":[{"tab_id":"t1","label":"chat"},{"tab_id":"t2","label":"nvim"},{"tab_id":"t3","label":"argocd"},{"tab_id":"t4","label":"tf"},{"tab_id":"t5","label":"shell"}]}}`
 	tests := []struct {
 		name, tabs, key, want string
 	}{
@@ -265,9 +264,6 @@ func TestFocusTab(t *testing.T) {
 		{name: "repo s", tabs: keyed, key: "s", want: "t4"},
 		{name: "prs", tabs: keyed, key: "p", want: "t5"},
 		{name: "missing repo key", tabs: keyed, key: "e", want: ""},
-		{name: "legacy shell by name", tabs: legacy, key: "t", want: "t5"},
-		{name: "legacy repo by position", tabs: legacy, key: "s", want: "t4"},
-		{name: "legacy prs missing", tabs: legacy, key: "p", want: ""},
 		{name: "unknown key", tabs: keyed, key: "z", want: ""},
 	}
 	for _, tt := range tests {
