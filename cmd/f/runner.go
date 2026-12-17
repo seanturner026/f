@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/seanturner026/f/internal/feature"
 	"github.com/seanturner026/f/internal/guard"
@@ -169,8 +170,8 @@ func runRunnerTab(ctx context.Context, d deps, name string) error {
 		return err
 	}
 	defer restore()
-	fmt.Print("\033[?25l")
-	defer fmt.Print("\033[?25h")
+	fmt.Print(listScreen)
+	defer fmt.Print(leaveListScreen)
 
 	var seen time.Time
 	draw := true
@@ -209,15 +210,31 @@ func runRunnerTab(ctx context.Context, d deps, name string) error {
 	return nil
 }
 
+// The list draws on the alternate screen (no scrollback to wheel through) and
+// takes mouse reports, so a wheel over it reaches splitKeys, which drops it.
+const (
+	listScreen      = "\033[?1049h\033[?1000h\033[?1006h\033[?25l"
+	leaveListScreen = "\033[?1000l\033[?1006l\033[?1049l\033[?25h"
+)
+
+// csi matches one escape sequence: an arrow ("\033[A") or an SGR mouse report.
+var csi = regexp.MustCompile(`^\033\[[0-?]*[ -/]*[@-~]`)
+
 // splitKeys splits one read into key presses: typed ahead, or sent by Herdr
-// at once. An escape sequence (an arrow) is one key.
+// at once. An escape sequence (an arrow) is one key; mouse reports are dropped.
 func splitKeys(in string) []string {
-	if strings.HasPrefix(in, "\033") {
-		return []string{in}
-	}
 	var keys []string
-	for _, r := range in {
+	for in != "" {
+		if seq := csi.FindString(in); seq != "" {
+			if !strings.HasPrefix(seq, "\033[<") {
+				keys = append(keys, seq)
+			}
+			in = in[len(seq):]
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(in)
 		keys = append(keys, string(r))
+		in = in[size:]
 	}
 	return keys
 }
@@ -429,12 +446,12 @@ func (t *runnerTab) edit(st feature.Step) {
 	}
 	editor := cmp.Or(os.Getenv("VISUAL"), os.Getenv("EDITOR"), "nvim")
 	_, _ = stty("sane")
-	fmt.Print("\033[?25h")
+	fmt.Print(leaveListScreen)
 	c := exec.Command("sh", "-c", editor+` "$1"`, "editor", file)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	err := c.Run()
 	_, _ = rawTerminal()
-	fmt.Print("\033[?25l")
+	fmt.Print(listScreen)
 	if err != nil {
 		t.msg = red("edit: " + err.Error())
 		return
@@ -748,7 +765,7 @@ func rawTerminal() (restore func(), err error) {
 // readKey returns the next key press ("\033[A" for an arrow), or "" after the
 // read times out.
 func readKey() string {
-	buf := make([]byte, 8)
+	buf := make([]byte, 256) // a fast wheel sends many mouse reports at once
 	n, err := os.Stdin.Read(buf)
 	if err != nil && !errors.Is(err, io.EOF) {
 		time.Sleep(200 * time.Millisecond)
