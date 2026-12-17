@@ -187,7 +187,8 @@ func runRunnerTab(ctx context.Context, d deps, name string) error {
 		}
 		t.fixCursor(s)
 		if draw {
-			fmt.Print("\033[H\033[2J" + strings.ReplaceAll(t.render(s, termRows()), "\n", "\r\n"))
+			rows, cols := termSize()
+			fmt.Print("\033[H\033[2J" + strings.ReplaceAll(t.render(s, rows, cols), "\n", "\r\n"))
 			draw = false
 		}
 		keys := splitKeys(readKey())
@@ -462,8 +463,9 @@ func (t *runnerTab) note(n string) {
 	}
 }
 
-// render draws the list in rows lines, scrolled to keep the cursor in view.
-func (t *runnerTab) render(s feature.Steps, rows int) string {
+// render draws the list to fit the pane, scrolled to keep the cursor in view:
+// long commands are cut to one line, so nothing pushes the header off.
+func (t *runnerTab) render(s feature.Steps, rows, cols int) string {
 	var lines []string
 	at := 0
 	for _, st := range s.List {
@@ -482,25 +484,25 @@ func (t *runnerTab) render(s feature.Steps, rows int) string {
 		case st.Status == feature.StepSkipped:
 			mark, result = dim("–"), dim("skipped")
 		}
-		lines = append(lines, fmt.Sprintf("%s%s %3d  %s  %s", pointer, mark, st.ID, st.Cmd, result))
+		lines = append(lines, fmt.Sprintf("%s%s %3d  %s  %s", pointer, mark, st.ID, clip(st.Cmd, cols-20), result))
 		if st.ID != t.cursor {
 			continue
 		}
 		indent := strings.Repeat(" ", 9)
 		if st.Why != "" {
-			lines = append(lines, indent+dim(st.Why))
+			lines = append(lines, indent+dim(clip(st.Why, cols-10)))
 		}
 		if st.EditedFrom != "" {
-			lines = append(lines, indent+dim("edited from: "+st.EditedFrom))
+			lines = append(lines, indent+dim(clip("edited from: "+st.EditedFrom, cols-10)))
 		}
 		if reason := t.flag(st.Cmd); reason != "" {
-			lines = append(lines, indent+red("guard: "+reason))
+			lines = append(lines, indent+red(clip("guard: "+reason, cols-10)))
 		}
 	}
 	if len(lines) == 0 {
 		lines = append(lines, dim("No steps. The agent queues them with f runner add."))
 	}
-	footer := []string{dim("⏎: run · a: run remaining · s: skip · e: edit · j/k: move · q: quit")}
+	footer := []string{dim(clip("⏎: run · a: run remaining · s: skip · e: edit · j/k: move · q: quit", cols-1))}
 	if t.msg != "" {
 		footer = append(footer, t.msg)
 	}
@@ -508,17 +510,32 @@ func (t *runnerTab) render(s feature.Steps, rows int) string {
 		first := min(max(at-room/2, 0), len(lines)-room)
 		lines = lines[first : first+room]
 	}
-	return bold(t.name) + " " + dim("· runner") + "\n\n" + strings.Join(append(lines, footer...), "\n") + "\n"
+	// No newline after the last line: on the pane's bottom row it would scroll the header away.
+	return bold(t.name) + " " + dim("· runner") + "\n\n" + strings.Join(append(lines, footer...), "\n")
 }
 
-// termRows is the terminal's height (0 if unknown: no scrolling).
-func termRows() int {
+// clip fits s on one line of n columns (no limit if n is unknown).
+func clip(s string, n int) string {
+	s = strings.ReplaceAll(s, "\n", " ⏎ ")
+	if r := []rune(s); n > 1 && len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+// termSize is the terminal's rows and columns (0 if unknown: no fitting).
+func termSize() (rows, cols int) {
 	out, err := stty("size")
 	if err != nil {
-		return 0
+		return 0, 0
 	}
-	rows, _ := strconv.Atoi(strings.Fields(out + " 0")[0])
-	return rows
+	f := strings.Fields(out)
+	if len(f) != 2 {
+		return 0, 0
+	}
+	rows, _ = strconv.Atoi(f[0])
+	cols, _ = strconv.Atoi(f[1])
+	return rows, cols
 }
 
 // stepNote is what the agent reads about a run, with the user's next prompt.
