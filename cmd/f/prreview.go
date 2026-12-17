@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/seanturner026/f/internal/feature"
 	"github.com/seanturner026/f/internal/github"
@@ -20,17 +22,24 @@ func prsReview(ctx context.Context, d deps, explicit string) error {
 	if err != nil {
 		return err
 	}
+	// One GitHub query per PR: all at once.
+	active := model.Active(state.PRs)
+	threads := make([][]model.ReviewThread, len(active))
+	errs := make([]error, len(active))
+	var wg sync.WaitGroup
+	for i, p := range active {
+		wg.Go(func() {
+			threads[i], errs[i] = github.ReviewThreads(ctx, d.run, feature.RepoDir(d.layout, name, p.Repo), p)
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
 	var reviews []model.PRReview
-	for _, p := range state.PRs {
-		if !p.Status.IsActive() {
-			continue
-		}
-		threads, err := github.ReviewThreads(ctx, d.run, feature.RepoDir(d.layout, name, p.Repo), p)
-		if err != nil {
-			return err
-		}
-		if len(threads) > 0 {
-			reviews = append(reviews, model.PRReview{PR: p, Threads: threads})
+	for i, p := range active {
+		if len(threads[i]) > 0 {
+			reviews = append(reviews, model.PRReview{PR: p, Threads: threads[i]})
 		}
 	}
 	if len(reviews) > 0 {
