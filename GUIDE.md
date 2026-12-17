@@ -89,9 +89,9 @@ Commands the agent wants you to run (state changes, your credentials) come here 
 
 | Key | Does |
 |---|---|
-| `⏎` | Send the step under the cursor to the shell (again, if it ran) |
-| `a` | Send it and the rest, one after another; stops at a failure or a step the guard flags |
-| `y` | Send a step the guard flags (it would block the agent from it): ⏎ won't |
+| `⏎` | Run the step under the cursor in the shell (again, if it ran) |
+| `a` | Run remaining: this step and the rest, one after another; stops at a failure or a step the guard flags |
+| `y` | Run a step the guard flags (it would block the agent from it): ⏎ won't |
 | `e` | Edit the command in `$EDITOR` first; the agent sees what it queued next to yours |
 | `s` | Skip it (the agent is told) |
 | `j` / `k` | Move |

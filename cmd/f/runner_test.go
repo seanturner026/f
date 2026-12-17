@@ -3,7 +3,6 @@ package main
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/seanturner026/f/internal/feature"
 )
@@ -20,6 +19,10 @@ func TestLogTail(t *testing.T) {
 	}
 	if got := logTail("\r\n  ", 10, 1000); got != "(no output)" {
 		t.Errorf("empty output: %q", got)
+	}
+	sp := "set two steps ago\r\n\x1b[1m\x1b[7m%\x1b[27m\x1b[1m\x1b[0m" + strings.Repeat(" ", 40) + "\r \r"
+	if got := logTail(sp, 10, 1000); got != "set two steps ago" {
+		t.Errorf("zsh's %% mark kept: %q", got)
 	}
 	long := strings.Repeat("line\n", 5)
 	if got := logTail(long, 2, 1000); got != "[…earlier output cut]\nline\nline" {
@@ -54,8 +57,8 @@ func TestCutOutput(t *testing.T) {
 func TestStepNote(t *testing.T) {
 	t.Parallel()
 	st := feature.Step{ID: 3, Cmd: "kubectl get pods -n b", EditedFrom: "kubectl get pods -n a"}
-	note := stepNote(st, feature.StepRun{Exit: 1, Duration: 2 * time.Second, Log: "/x/3.log"}, "boom\n")
-	for _, want := range []string{"step 3: exit 1 after 2s", "you queued: `kubectl get pods -n a`", "$ kubectl get pods -n b\n```\nboom\n```", "Full output: /x/3.log"} {
+	note := stepNote(st, feature.StepRun{Exit: 1, Log: "/x/3.log"}, "boom\n")
+	for _, want := range []string{"step 3: exit 1.", "you queued: `kubectl get pods -n a`", "$ kubectl get pods -n b\n```\nboom\n```", "Full output: /x/3.log"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("note lacks %q:\n%s", want, note)
 		}

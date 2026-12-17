@@ -44,10 +44,9 @@ func (s StepStatus) Open() bool { return s == StepPending }
 
 // StepRun is a step's run: its exit code, and its output in Log.
 type StepRun struct {
-	Exit     int           `json:"exit"`
-	Duration time.Duration `json:"duration"`
-	At       time.Time     `json:"at"`
-	Log      string        `json:"log"`
+	Exit int       `json:"exit"`
+	At   time.Time `json:"at"`
+	Log  string    `json:"log"`
 }
 
 // Add queues a step and returns it.

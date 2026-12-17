@@ -178,9 +178,8 @@ func runRunnerTab(ctx context.Context, d deps, name string) error {
 		if fi, err := os.Stat(feature.StepsPath(d.layout, name)); err == nil && !fi.ModTime().Equal(seen) {
 			seen, draw = fi.ModTime(), true
 		}
-		if t.running != nil {
-			draw = true // elapsed time
-			t.poll()
+		if t.running != nil && t.poll() {
+			draw = true
 		}
 		s, err := feature.LoadSteps(d.layout, name)
 		if err != nil {
@@ -331,7 +330,7 @@ func (t *runnerTab) send(st feature.Step, force bool) {
 	}
 	if reason := t.flag(st.Cmd); reason != "" && !force {
 		t.batch = false
-		t.msg = red("guard: "+reason) + " · y sends it anyway"
+		t.msg = red("guard: "+reason) + " · y runs it anyway"
 		return
 	}
 	var offset int64
@@ -349,31 +348,32 @@ func (t *runnerTab) send(st feature.Step, force bool) {
 
 // poll finishes the running step once the shell marks its end: records the
 // run, queues its result for the agent, and with a goes on to the next.
-func (t *runnerTab) poll() {
+// Reports whether it finished.
+func (t *runnerTab) poll() bool {
 	p := t.running
 	out, exit, done := cutOutput(readFrom(shellLog(t.d.layout, t.name), p.offset))
 	if !done {
-		return
+		return false
 	}
 	t.running = nil
 	l := t.d.layout
-	run := feature.StepRun{Exit: exit, At: p.at, Duration: time.Since(p.at).Round(100 * time.Millisecond), Log: feature.StepLogPath(l, t.name, p.id)}
+	run := feature.StepRun{Exit: exit, At: p.at, Log: feature.StepLogPath(l, t.name, p.id)}
 	_ = os.WriteFile(run.Log, []byte(out), 0o644)
 	var st feature.Step
 	t.update(p.id, func(s *feature.Step) { s.Finish(run); st = *s })
 	t.note(stepNote(st, run, out))
-	status := green(fmt.Sprintf("exit 0 · %s", run.Duration))
+	status := green("exit 0")
 	if exit != 0 {
-		status = red(fmt.Sprintf("exit %d · %s", exit, run.Duration))
+		status = red(fmt.Sprintf("exit %d", exit))
 	}
 	t.msg = fmt.Sprintf("step %d: %s", p.id, status)
 	if exit != 0 {
 		t.batch = false
-		return
+		return true
 	}
 	s, err := feature.LoadSteps(l, t.name)
 	if err != nil {
-		return
+		return true
 	}
 	t.cursor = 0
 	t.fixCursor(s) // the next open step
@@ -382,6 +382,7 @@ func (t *runnerTab) poll() {
 	} else {
 		t.batch = false
 	}
+	return true
 }
 
 // cutOutput finds a command's output in the shell recording: between the first
@@ -473,9 +474,9 @@ func (t *runnerTab) render(s feature.Steps, rows int) string {
 		mark, result := dim("·"), ""
 		switch {
 		case t.running != nil && t.running.id == st.ID:
-			mark, result = bold("▶"), dim(time.Since(t.running.at).Round(time.Second).String())
+			mark, result = bold("▶"), dim("running")
 		case st.Status == feature.StepDone:
-			mark, result = green("✓"), dim(st.Run.Duration.String())
+			mark = green("✓")
 		case st.Status == feature.StepFailed:
 			mark, result = red("✗"), red(fmt.Sprintf("exit %d", st.Run.Exit))
 		case st.Status == feature.StepSkipped:
@@ -499,7 +500,7 @@ func (t *runnerTab) render(s feature.Steps, rows int) string {
 	if len(lines) == 0 {
 		lines = append(lines, dim("No steps. The agent queues them with f runner add."))
 	}
-	footer := []string{dim("⏎ send · a send the rest · s skip · e edit · j/k move · q quit")}
+	footer := []string{dim("⏎ run · a run remaining · s skip · e edit · j/k move · q quit")}
 	if t.msg != "" {
 		footer = append(footer, t.msg)
 	}
@@ -523,7 +524,7 @@ func termRows() int {
 // stepNote is what the agent reads about a run, with the user's next prompt.
 func stepNote(st feature.Step, run feature.StepRun, out string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "f runner: the user ran step %d: exit %d after %s.\n", st.ID, run.Exit, run.Duration)
+	fmt.Fprintf(&b, "f runner: the user ran step %d: exit %d.\n", st.ID, run.Exit)
 	if st.EditedFrom != "" {
 		fmt.Fprintf(&b, "They edited it first; you queued: `%s`\n", st.EditedFrom)
 	}
@@ -531,12 +532,16 @@ func stepNote(st feature.Step, run feature.StepRun, out string) string {
 	return b.String()
 }
 
+// promptSP is zsh's mark for output without a final newline (PROMPT_SP), drawn
+// before the next prompt whether or not it's needed.
+var promptSP = regexp.MustCompile(`(\x1b\[[0-9;]*m)*[%#](\x1b\[[0-9;]*m)* *\r \r\s*$`)
+
 var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>]`)
 
 // logTail is the last lines of terminal output as plain text: no colors, and
 // a line redrawn with \r (progress bars) as it ended up.
 func logTail(log string, lines, max int) string {
-	log = ansiEscape.ReplaceAllString(log, "")
+	log = ansiEscape.ReplaceAllString(promptSP.ReplaceAllString(log, ""), "")
 	out := strings.Split(strings.TrimSpace(log), "\n")
 	for i, l := range out {
 		l = strings.TrimRight(l, "\r")
@@ -560,13 +565,13 @@ func logTail(log string, lines, max int) string {
 }
 
 // rawTerminal reads keys one at a time without echo, returning from a read
-// after half a second without input (readKey: ""), so the list can refresh.
+// after 0.2s without input (readKey: ""), so the list can refresh.
 func rawTerminal() (restore func(), err error) {
 	saved, err := stty("-g")
 	if err != nil {
 		return nil, fmt.Errorf("terminal: %w", err)
 	}
-	if _, err := stty("-icanon", "-echo", "min", "0", "time", "5"); err != nil {
+	if _, err := stty("-icanon", "-echo", "min", "0", "time", "2"); err != nil {
 		return nil, fmt.Errorf("terminal: %w", err)
 	}
 	return func() { _, _ = stty(saved) }, nil
@@ -578,7 +583,7 @@ func readKey() string {
 	buf := make([]byte, 8)
 	n, err := os.Stdin.Read(buf)
 	if err != nil && !errors.Is(err, io.EOF) {
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond)
 	}
 	return string(buf[:n])
 }
