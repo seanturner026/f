@@ -97,7 +97,7 @@ Commands the agent wants you to run (state changes, your credentials) come here 
 | `j` / `k` | Move |
 | `q` | Quit the list (`f resume` restarts it; the shell stays) |
 
-The keys are listed in a column on the right (under the list in a narrow pane); the header shows which step the cursor is on, e.g. `3/20`.
+Each step is one line, its command cut to fit. Past the divider on the right: the step under the cursor in full (the whole command when the list cut it, why, your edit, the guard's warning), and the keys. In a pane under 70 columns that goes under the list instead. The header shows which step the cursor is on, e.g. `3/20`.
 
 ### Picker (`ctrl+space` or bare `f`)
 
