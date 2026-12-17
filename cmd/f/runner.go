@@ -466,20 +466,87 @@ func (t *runnerTab) note(n string) {
 // runnerKeys are the list's keys, shown beside it (or under it in a narrow pane).
 var runnerKeys = [][2]string{{"⏎", "run"}, {"a", "run remaining"}, {"s", "skip"}, {"e", "edit"}, {"j/k", "move"}, {"q", "quit"}}
 
-// Below this width the keys go under the list, on one line.
-const keyColumnMinCols = 70
+// Below this width the list takes the whole pane: details under the cursor's
+// step, keys on one line at the bottom.
+const sideMinCols = 70
 
-// render draws the list to fit the pane, scrolled to keep the cursor in view,
-// with the keys in a column on the right. Long commands are cut to one line,
-// so nothing pushes the header off.
+// render draws the list to fit the pane, scrolled to keep the cursor in view.
+// Each step is one line, its command cut to fit; in a wide pane a column on
+// the right has the cursor's step in full (wrapped), then the keys.
 func (t *runnerTab) render(s feature.Steps, rows, cols int) string {
-	side := cols >= keyColumnMinCols
-	width := cols // the list's
-	if side {
-		width = cols - max(cols/5, 20)
+	if cols < sideMinCols {
+		return t.renderNarrow(s, rows, cols)
 	}
-	var lines []string
-	at, pos := 0, 0
+	width := cols * 3 / 5 // the list's; the rest is " │ " and the details
+	side := cols - width - 3
+	lines, at, pos := t.listLines(s, width, false)
+	var below []string
+	if t.msg != "" {
+		below = append(below, t.msg)
+	}
+	if rows == 0 {
+		rows = 2 + len(lines) + len(below)
+	}
+	lines = scroll(lines, at, rows-2-len(below))
+	left := append([]string{t.head(len(s.List), pos, width), ""}, append(lines, below...)...)
+
+	var right []string
+	if st := s.Get(t.cursor); st != nil {
+		right = t.details(*st, width, side)
+	}
+	var keys []string
+	for _, k := range runnerKeys {
+		keys = append(keys, fmt.Sprintf("%-4s %s", k[0], dim(k[1])))
+	}
+	if gap := rows - len(right) - len(keys); gap > 0 {
+		right = append(right, make([]string, gap)...)
+	}
+	right = append(right, keys...)
+
+	out := make([]string, rows)
+	for i := range out {
+		var l, r string
+		if i < len(left) {
+			l = left[i]
+		}
+		if i < len(right) {
+			r = right[i]
+		}
+		out[i] = padRight(l, width) + dim(" │ ") + r
+	}
+	// No newline after the last line: on the pane's bottom row it would scroll the header away.
+	return strings.Join(out, "\n")
+}
+
+// renderNarrow is the list alone: the cursor's details under its step.
+func (t *runnerTab) renderNarrow(s feature.Steps, rows, cols int) string {
+	lines, at, pos := t.listLines(s, cols, true)
+	var parts []string
+	for _, k := range runnerKeys {
+		parts = append(parts, k[0]+": "+k[1])
+	}
+	below := []string{dim(clip(strings.Join(parts, " · "), cols-1))}
+	if t.msg != "" {
+		below = append([]string{t.msg}, below...)
+	}
+	lines = scroll(lines, at, rows-2-len(below))
+	return t.head(len(s.List), pos, cols) + "\n\n" + strings.Join(append(lines, below...), "\n")
+}
+
+// head is the title, with the cursor's place (3/20) at the right edge.
+func (t *runnerTab) head(total, pos, width int) string {
+	head := bold(t.name) + " " + dim("· runner")
+	if pos == 0 {
+		return head
+	}
+	n := fmt.Sprintf("%d/%d", pos, total)
+	return padRight(head, width-1-len(n)) + dim(n)
+}
+
+// listLines is a line per step, cut to width; with details, the cursor's step
+// has its why, edit, and guard warning under it. Returns the cursor's line and
+// its place among the steps (1-based; 0 with none).
+func (t *runnerTab) listLines(s feature.Steps, width int, details bool) (lines []string, at, pos int) {
 	for i, st := range s.List {
 		pointer := "  "
 		if st.ID == t.cursor {
@@ -488,73 +555,95 @@ func (t *runnerTab) render(s feature.Steps, rows, cols int) string {
 		mark, result := dim("·"), ""
 		switch {
 		case t.running != nil && t.running.id == st.ID:
-			mark, result = bold("▶"), dim("running")
+			mark, result = bold("▶"), "  "+dim("running")
 		case st.Status == feature.StepDone:
 			mark = green("✓")
 		case st.Status == feature.StepFailed:
-			mark, result = red("✗"), red(fmt.Sprintf("exit %d", st.Run.Exit))
+			mark, result = red("✗"), "  "+red(fmt.Sprintf("exit %d", st.Run.Exit))
 		case st.Status == feature.StepSkipped:
-			mark, result = dim("–"), dim("skipped")
+			mark, result = dim("–"), "  "+dim("skipped")
 		}
-		lines = append(lines, fmt.Sprintf("%s%s %3d  %s  %s", pointer, mark, st.ID, clip(st.Cmd, width-20), result))
-		if st.ID != t.cursor {
-			continue
-		}
-		indent := strings.Repeat(" ", 9)
-		if st.Why != "" {
-			lines = append(lines, indent+dim(clip(st.Why, width-10)))
-		}
-		if st.EditedFrom != "" {
-			lines = append(lines, indent+dim(clip("edited from: "+st.EditedFrom, width-10)))
-		}
-		if reason := t.flag(st.Cmd); reason != "" {
-			lines = append(lines, indent+red(clip("guard: "+reason, width-10)))
+		lines = append(lines, fmt.Sprintf("%s%s %3d  %s%s", pointer, mark, st.ID, clip(st.Cmd, cmdWidth(width)), result))
+		if details && st.ID == t.cursor {
+			for _, d := range t.details(st, width, width-9) {
+				lines = append(lines, strings.Repeat(" ", 9)+d)
+			}
 		}
 	}
 	if len(lines) == 0 {
-		lines = append(lines, dim("No steps. The agent queues them with f runner add."))
+		lines = append(lines, dim(clip("No steps. The agent queues them with f runner add.", width)))
 	}
+	return lines, at, pos
+}
 
-	var below, keys []string
-	if t.msg != "" {
-		below = append(below, t.msg)
-	}
-	for _, k := range runnerKeys {
-		keys = append(keys, fmt.Sprintf("%-4s %s", k[0], dim(k[1])))
-	}
-	if !side {
-		var parts []string
-		for _, k := range runnerKeys {
-			parts = append(parts, k[0]+": "+k[1])
+// details are what the list line doesn't show of st, wrapped to width: the
+// whole command when the list cut it, why, your edit, the guard's warning.
+func (t *runnerTab) details(st feature.Step, listWidth, width int) []string {
+	var out []string
+	add := func(text string, style func(string) string) {
+		if len(out) > 0 {
+			out = append(out, "")
 		}
-		below, keys = append(below, dim(clip(strings.Join(parts, " · "), cols-1))), nil
+		for _, l := range wrap(text, width) {
+			out = append(out, style(l))
+		}
 	}
-	if room := rows - 2 - len(below); room > 0 && len(lines) > room {
-		first := min(max(at-room/2, 0), len(lines)-room)
-		lines = lines[first : first+room]
+	plain := func(s string) string { return s }
+	if clip(st.Cmd, cmdWidth(listWidth)) != st.Cmd {
+		add(st.Cmd, plain)
 	}
+	if st.Why != "" {
+		add(st.Why, dim)
+	}
+	if st.EditedFrom != "" {
+		add("edited from: "+st.EditedFrom, dim)
+	}
+	if reason := t.flag(st.Cmd); reason != "" {
+		add("guard: "+reason, red)
+	}
+	return out
+}
 
-	head := bold(t.name) + " " + dim("· runner")
-	if pos > 0 {
-		head = padRight(head, width-1-len(fmt.Sprint(pos, "/", len(s.List)))) + dim(fmt.Sprintf("%d/%d", pos, len(s.List)))
+// cmdWidth is how much of a command fits on a list line of width: the rest
+// holds the pointer, mark, ID, and a result like "exit 127".
+func cmdWidth(width int) int { return width - 20 }
+
+// scroll keeps room lines of lines, around line at.
+func scroll(lines []string, at, room int) []string {
+	if room <= 0 || len(lines) <= room {
+		return lines
 	}
-	body := append(lines, below...)
-	for i := range max(len(body), len(keys)) {
-		var l string
-		if i < len(body) {
-			l = body[i]
-		}
-		if i < len(keys) {
-			l = padRight(l, width+1) + keys[i]
-		}
-		if i < len(body) {
-			body[i] = l
-		} else {
-			body = append(body, l)
-		}
+	first := min(max(at-room/2, 0), len(lines)-room)
+	return lines[first : first+room]
+}
+
+// wrap breaks s into lines of at most width runes, at spaces where it can.
+func wrap(s string, width int) []string {
+	if width < 10 {
+		return []string{s}
 	}
-	// No newline after the last line: on the pane's bottom row it would scroll the header away.
-	return head + "\n\n" + strings.Join(body, "\n")
+	var out []string
+	for _, para := range strings.Split(s, "\n") {
+		line := ""
+		for _, w := range strings.Fields(para) {
+			for len([]rune(w)) > width { // a word longer than a line
+				if line != "" {
+					out, line = append(out, line), ""
+				}
+				out, w = append(out, string([]rune(w)[:width])), string([]rune(w)[width:])
+			}
+			switch {
+			case line == "":
+				line = w
+			case len([]rune(line))+1+len([]rune(w)) <= width:
+				line += " " + w
+			default:
+				out, line = append(out, line), w
+			}
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 // padRight pads s (which may hold color codes) with spaces to n columns.

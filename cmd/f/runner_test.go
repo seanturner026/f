@@ -69,20 +69,47 @@ func TestRunnerRender(t *testing.T) {
 	t.Parallel()
 	var s feature.Steps
 	for range 20 {
-		s.Add("echo hi", "")
+		s.Add("echo hi", "say hi")
 	}
+	long := s.Add("kubectl -n payments rollout restart deployment/api-gateway-canary && kubectl -n payments rollout status deployment/api-gateway-canary", "")
 	tab := &runnerTab{name: "feat", cursor: 18}
-	plain := func(out string) []string { return strings.Split(ansiEscape.ReplaceAllString(out, ""), "\n") }
+	plain := func(out string) string { return ansiEscape.ReplaceAllString(out, "") }
 
-	wide := plain(tab.render(s, 10, 100))
-	if len(wide) != 10 || !strings.HasSuffix(wide[0], "18/20") {
-		t.Errorf("wide: %d lines, header %q", len(wide), wide[0])
+	wide := plain(tab.render(s, 12, 100))
+	lines := strings.Split(wide, "\n")
+	if len(lines) != 12 || !strings.Contains(lines[0], "18/21") {
+		t.Errorf("wide: %d lines, header %q", len(lines), lines[0])
 	}
-	if !strings.Contains(wide[2], "run remaining") && !strings.Contains(strings.Join(wide, "\n"), "a    run remaining") {
-		t.Errorf("wide: no key column:\n%s", strings.Join(wide, "\n"))
+	if !strings.Contains(lines[0], "│ say hi") || strings.Contains(wide, "│ echo hi") {
+		t.Errorf("wide: the details should have why, not the command the list shows in full:\n%s", wide)
 	}
-	narrow := plain(tab.render(s, 10, 50))
-	if len(narrow) != 10 || !strings.HasPrefix(narrow[9], "⏎: run · a: run remaining") {
+	if !strings.HasSuffix(lines[11], "q    quit") {
+		t.Errorf("wide: keys not at the bottom right:\n%s", wide)
+	}
+
+	tab.cursor = long.ID
+	wide = plain(tab.render(s, 12, 100))
+	col := func(l string) int { return len([]rune(l[:strings.Index(l, "│")])) }
+	for _, l := range strings.Split(wide, "\n") {
+		if col(l) != col(lines[1]) {
+			t.Errorf("divider moved on %q", l)
+		}
+	}
+	if !strings.Contains(wide, "…") || !strings.Contains(wide, "│ kubectl -n payments rollout restart") || !strings.Contains(wide, "deployment/api-gateway-canary") {
+		t.Errorf("wide: a long command should be cut in the list, whole on the right:\n%s", wide)
+	}
+
+	narrow := strings.Split(plain(tab.render(s, 12, 50)), "\n")
+	if len(narrow) != 12 || !strings.HasPrefix(narrow[11], "⏎: run · a: run remaining") {
 		t.Errorf("narrow: keys not on the last line:\n%s", strings.Join(narrow, "\n"))
+	}
+}
+
+func TestWrap(t *testing.T) {
+	t.Parallel()
+	got := wrap("one two three four abcdefghijklmnop", 10)
+	want := []string{"one two", "three four", "abcdefghij", "klmnop"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("wrap = %q, want %q", got, want)
 	}
 }
