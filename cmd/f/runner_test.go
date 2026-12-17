@@ -38,6 +38,9 @@ func TestSplitKeys(t *testing.T) {
 	if got := splitKeys("\033[B"); len(got) != 1 {
 		t.Errorf("an arrow split: %q", got)
 	}
+	if got := splitKeys("\033[<65;10;3M\033[<65;10;3Mj\033[A"); len(got) != 2 || got[0] != "j" || got[1] != "\033[A" {
+		t.Errorf("wheel reports not dropped: %q", got)
+	}
 }
 
 func TestCutOutput(t *testing.T) {
