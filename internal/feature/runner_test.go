@@ -7,7 +7,7 @@ import (
 	"github.com/seanturner026/f/internal/feature"
 )
 
-func TestSteps(t *testing.T) {
+func TestRunnerSteps(t *testing.T) {
 	t.Parallel()
 	l := feature.NewLayout(t.TempDir())
 	if err := os.MkdirAll(feature.Dir(l, "feat"), 0o755); err != nil {
@@ -16,7 +16,7 @@ func TestSteps(t *testing.T) {
 	add := func(cmd string) feature.Step {
 		var st feature.Step
 		if _, err := feature.UpdateSteps(l, "feat", func(s *feature.Steps) error {
-			st = s.Add("sparse", cmd, "")
+			st = s.Add(cmd, "")
 			return nil
 		}); err != nil {
 			t.Fatal(err)

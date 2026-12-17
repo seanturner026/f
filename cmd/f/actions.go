@@ -308,13 +308,13 @@ func addRepos(ctx context.Context, d deps, name string, repos []string) error {
 	return errors.Join(errs...)
 }
 
-// addStepsTab gives the feature's open workspace a steps tab if it predates them.
-func addStepsTab(ctx context.Context, d deps, name string) error {
+// addRunnerTab gives the feature's open workspace a runner tab if it predates them.
+func addRunnerTab(ctx context.Context, d deps, name string) error {
 	ws, err := herdr.FindWorkspace(ctx, d.run, name)
 	if err != nil || ws == "" {
 		return err
 	}
-	_, err = herdr.AddStepsTab(ctx, d.run, d.socket, ws, feature.Dir(d.layout, name))
+	_, err = herdr.AddRunnerTab(ctx, d.run, d.socket, ws, feature.Dir(d.layout, name))
 	return err
 }
 
@@ -357,7 +357,7 @@ func launch(ctx context.Context, d deps, name string, reopen bool) error {
 			return err
 		}
 		if result != herdr.OpenCreated {
-			if err := addStepsTab(ctx, d, name); err != nil {
+			if err := addRunnerTab(ctx, d, name); err != nil {
 				return err
 			}
 		}
@@ -414,7 +414,7 @@ func resume(ctx context.Context, d deps) error {
 			res.n, res.err = herdr.ReviveWorkspace(ctx, d.run, ws, name, repos, agent.For(name, feature.Dir(d.layout, name), true))
 			if res.err == nil {
 				var added bool
-				if added, res.err = herdr.AddStepsTab(ctx, d.run, d.socket, ws, feature.Dir(d.layout, name)); added {
+				if added, res.err = herdr.AddRunnerTab(ctx, d.run, d.socket, ws, feature.Dir(d.layout, name)); added {
 					res.n++
 				}
 			}

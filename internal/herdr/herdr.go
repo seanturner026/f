@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -149,20 +150,21 @@ const (
 	prsCommand = "f prs --watch"
 )
 
-// The steps tab: commands the agent queued for you to run (f steps).
+// The runner tab: commands the agent queued, above the shell that runs them (f runner).
 const (
-	stepsTab     = "steps"
-	stepsCommand = "f steps"
+	runnerTab     = "runner"
+	runnerCommand = "f runner"
+	legacyRunner  = "steps" // its name before
 )
 
 // Tab keys: cmd+ctrl+<key> focuses the tab (WezTerm → ctrl+alt → `f tab
 // <key>`), and each label starts with its key ("a:argocd") as a reminder.
 const (
-	keyChat  = "c"
-	keyNvim  = "v"
-	keyPRs   = "p"
-	keySteps = "x"
-	keyShell = "t"
+	keyChat   = "c"
+	keyNvim   = "v"
+	keyPRs    = "p"
+	keyRunner = "x"
+	keyShell  = "t"
 )
 
 // repoKeys are the keys of the first repo tabs, in order; later repos get none.
@@ -189,7 +191,7 @@ func splitLabel(label string) (key, name string) {
 func reviewCommand(repo string) string { return "f review " + shell.Quote(repo) }
 
 // OpenWorkspace focuses the workspace labelled label, or creates it in dir with
-// tabs: chat (the agent) · nvim · one review tab per repo · prs · steps · shell.
+// tabs: chat (the agent) · nvim · one review tab per repo · prs · runner · shell.
 // An existing workspace gets its stopped tabs restarted (ReviveWorkspace).
 func OpenWorkspace(ctx context.Context, r Runner, label, dir string, repos []string, chat agent.Command) (OpenResult, error) {
 	if id, err := FindWorkspace(ctx, r, label); err != nil {
@@ -231,7 +233,7 @@ func OpenWorkspace(ctx context.Context, r Runner, label, dir string, repos []str
 	if err := tabRunning(ctx, r, ws, dir, tabLabel(keyPRs, prsTab), prsCommand); err != nil {
 		return "", err
 	}
-	if err := tabRunning(ctx, r, ws, dir, tabLabel(keySteps, stepsTab), stepsCommand); err != nil {
+	if err := tabRunning(ctx, r, ws, dir, tabLabel(keyRunner, runnerTab), runnerCommand); err != nil {
 		return "", err
 	}
 	if err := call(ctx, r, nil, "tab", "create", "--workspace", ws, "--cwd", dir, "--label", tabLabel(keyShell, "shell")); err != nil {
@@ -274,8 +276,8 @@ func tabCommand(label string, repos []string) string {
 		return "nvim"
 	case name == prsTab:
 		return prsCommand
-	case name == stepsTab:
-		return stepsCommand
+	case name == runnerTab:
+		return runnerCommand
 	case slices.Contains(repos, name):
 		return reviewCommand(name)
 	}
@@ -351,6 +353,9 @@ func ReviveWorkspace(ctx context.Context, r Runner, ws, label string, repos []st
 	n := 0
 	for _, t := range tabs {
 		cmd := tabCommand(t.Label, repos)
+		if cmd == runnerCommand {
+			panes[t.ID] = panes[t.ID][:1] // the list; f runner restarts the shell below it
+		}
 		if cmd == "" || len(panes[t.ID]) != 1 {
 			continue
 		}
@@ -375,31 +380,96 @@ func ReviveWorkspace(ctx context.Context, r Runner, ws, label string, repos []st
 	return n, nil
 }
 
-// AddStepsTab adds the steps tab to workspace ws if it has none (workspaces
+// AddRunnerTab adds the runner tab to workspace ws if it has none (workspaces
 // from before it), before the shell tab. Reports whether it added one.
-func AddStepsTab(ctx context.Context, r Runner, c Caller, ws, dir string) (bool, error) {
+func AddRunnerTab(ctx context.Context, r Runner, c Caller, ws, dir string) (bool, error) {
 	tabs, err := listTabs(ctx, r, ws)
 	if err != nil {
 		return false, err
 	}
 	for _, t := range tabs {
-		if _, name := splitLabel(t.Label); name == stepsTab {
+		switch _, name := splitLabel(t.Label); name {
+		case runnerTab:
 			return false, nil
+		case legacyRunner:
+			if err := call(ctx, r, nil, "tab", "close", t.ID); err != nil {
+				return false, fmt.Errorf("close %s tab: %w", t.Label, err)
+			}
 		}
 	}
-	id, err := tabRunningID(ctx, r, ws, dir, tabLabel(keySteps, stepsTab), stepsCommand)
+	tabs = slices.DeleteFunc(tabs, func(t tab) bool { _, name := splitLabel(t.Label); return name == legacyRunner })
+	id, err := tabRunningID(ctx, r, ws, dir, tabLabel(keyRunner, runnerTab), runnerCommand)
 	if err != nil {
 		return false, err
 	}
 	for i, t := range tabs {
 		if _, name := splitLabel(t.Label); name == "shell" {
 			if err := c.Call(ctx, "tab.move", map[string]any{"tab_id": id, "insert_index": i}, nil); err != nil {
-				return true, fmt.Errorf("move steps tab: %w", err)
+				return true, fmt.Errorf("move runner tab: %w", err)
 			}
 			break
 		}
 	}
 	return true, nil
+}
+
+// SplitPane splits pane, opening a shell below it in dir; pane keeps ratio of
+// the height. Returns the new pane.
+func SplitPane(ctx context.Context, r Runner, pane, dir string, ratio float64) (string, error) {
+	var resp struct {
+		Result struct {
+			Pane struct {
+				ID string `json:"pane_id"`
+			} `json:"pane"`
+		} `json:"result"`
+	}
+	if err := call(ctx, r, &resp, "pane", "split", "--pane", pane, "--direction", "down",
+		"--ratio", strconv.FormatFloat(ratio, 'f', 2, 64), "--cwd", dir); err != nil {
+		return "", fmt.Errorf("split pane: %w", err)
+	}
+	return resp.Result.Pane.ID, nil
+}
+
+// TabPanes are the panes of tab, in Herdr's order.
+func TabPanes(ctx context.Context, r Runner, ws, tab string) ([]string, error) {
+	var resp struct {
+		Result struct {
+			Panes []pane `json:"panes"`
+		} `json:"result"`
+	}
+	if err := call(ctx, r, &resp, "pane", "list", "--workspace", ws); err != nil {
+		return nil, fmt.Errorf("list panes: %w", err)
+	}
+	var ids []string
+	for _, p := range resp.Result.Panes {
+		if p.Tab == tab {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids, nil
+}
+
+// PaneTab is the tab pane is in, or "" if there's no such pane.
+func PaneTab(ctx context.Context, r Runner, pane string) string {
+	var resp struct {
+		Result struct {
+			Pane struct {
+				Tab string `json:"tab_id"`
+			} `json:"pane"`
+		} `json:"result"`
+	}
+	if call(ctx, r, &resp, "pane", "get", pane) != nil {
+		return ""
+	}
+	return resp.Result.Pane.Tab
+}
+
+// RunInPane types cmd into pane's shell and presses enter.
+func RunInPane(ctx context.Context, r Runner, pane, cmd string) error {
+	if err := call(ctx, r, nil, "pane", "run", pane, cmd); err != nil {
+		return fmt.Errorf("run in pane: %w", err)
+	}
+	return nil
 }
 
 // FeatureWorkspaces returns the IDs of open workspaces labelled with one of
