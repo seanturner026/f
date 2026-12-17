@@ -95,9 +95,15 @@ func TestRunnerRender(t *testing.T) {
 			t.Errorf("divider moved on %q", l)
 		}
 	}
-	if !strings.Contains(wide, "…") || !strings.Contains(wide, "│ kubectl -n payments rollout restart") || !strings.Contains(wide, "deployment/api-gateway-canary") {
-		t.Errorf("wide: a long command should be cut in the list, whole on the right:\n%s", wide)
+	if strings.Contains(wide, "…") || strings.Contains(wide, "│ kubectl") || !strings.Contains(wide, "-n payments rollout status") {
+		t.Errorf("wide: the cursor's long command should wrap in the list, not show on the right:\n%s", wide)
 	}
+	tab.cursor = 20
+	if wide := plain(tab.render(s, 12, 100)); !strings.Contains(wide, "kubectl -n payments rollout restart dep…") {
+		t.Errorf("wide: a long command off the cursor should be cut:\n%s", wide)
+	}
+	tab.cursor = long.ID
+	wide = plain(tab.render(s, 12, 100))
 
 	narrow := strings.Split(plain(tab.render(s, 12, 50)), "\n")
 	if len(narrow) != 12 || !strings.HasPrefix(narrow[11], "⏎: run · a: run remaining") {

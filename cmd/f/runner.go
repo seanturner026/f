@@ -471,8 +471,9 @@ var runnerKeys = [][2]string{{"⏎", "run"}, {"a", "run remaining"}, {"s", "skip
 const sideMinCols = 70
 
 // render draws the list to fit the pane, scrolled to keep the cursor in view.
-// Each step is one line, its command cut to fit; in a wide pane a column on
-// the right has the cursor's step in full (wrapped), then the keys.
+// Each step is one line, its command cut to fit, except the cursor's: whole,
+// wrapped. In a wide pane a column on the right has its why, your edit, and
+// the guard's warning, then the keys.
 func (t *runnerTab) render(s feature.Steps, rows, cols int) string {
 	if cols < sideMinCols {
 		return t.renderNarrow(s, rows, cols)
@@ -492,7 +493,7 @@ func (t *runnerTab) render(s feature.Steps, rows, cols int) string {
 
 	var right []string
 	if st := s.Get(t.cursor); st != nil {
-		right = t.details(*st, width, side)
+		right = t.details(*st, side)
 	}
 	var keys []string
 	for _, k := range runnerKeys {
@@ -543,14 +544,14 @@ func (t *runnerTab) head(total, pos, width int) string {
 	return padRight(head, width-1-len(n)) + dim(n)
 }
 
-// listLines is a line per step, cut to width; with details, the cursor's step
-// has its why, edit, and guard warning under it. Returns the cursor's line and
-// its place among the steps (1-based; 0 with none).
-func (t *runnerTab) listLines(s feature.Steps, width int, details bool) (lines []string, at, pos int) {
+// listLines is a line per step, cut to width, but the cursor's command whole
+// (wrapped); with details, its why, edit, and guard warning under it. Returns
+// the cursor's lines and its place among the steps (1-based; 0 with none).
+func (t *runnerTab) listLines(s feature.Steps, width int, details bool) (lines []string, at cursorLines, pos int) {
 	for i, st := range s.List {
 		pointer := "  "
 		if st.ID == t.cursor {
-			pointer, at, pos = bold("› "), len(lines), i+1
+			pointer, at.first, pos = bold("› "), len(lines), i+1
 		}
 		mark, result := dim("·"), ""
 		switch {
@@ -563,12 +564,24 @@ func (t *runnerTab) listLines(s feature.Steps, width int, details bool) (lines [
 		case st.Status == feature.StepSkipped:
 			mark, result = dim("–"), "  "+dim("skipped")
 		}
-		lines = append(lines, fmt.Sprintf("%s%s %3d  %s%s", pointer, mark, st.ID, clip(st.Cmd, cmdWidth(width)), result))
-		if details && st.ID == t.cursor {
-			for _, d := range t.details(st, width, width-9) {
-				lines = append(lines, strings.Repeat(" ", 9)+d)
+		if st.ID != t.cursor {
+			lines = append(lines, fmt.Sprintf("%s%s %3d  %s%s", pointer, mark, st.ID, clip(st.Cmd, cmdWidth(width)), result))
+			continue
+		}
+		indent := strings.Repeat(" ", 9)
+		for j, l := range wrap(st.Cmd, cmdWidth(width)) {
+			if j == 0 {
+				lines = append(lines, fmt.Sprintf("%s%s %3d  %s%s", pointer, mark, st.ID, l, result))
+			} else {
+				lines = append(lines, indent+l)
 			}
 		}
+		if details {
+			for _, d := range t.details(st, width-9) {
+				lines = append(lines, indent+d)
+			}
+		}
+		at.last = len(lines) - 1
 	}
 	if len(lines) == 0 {
 		lines = append(lines, dim(clip("No steps. The agent queues them with f runner add.", width)))
@@ -576,9 +589,8 @@ func (t *runnerTab) listLines(s feature.Steps, width int, details bool) (lines [
 	return lines, at, pos
 }
 
-// details are what the list line doesn't show of st, wrapped to width: the
-// whole command when the list cut it, why, your edit, the guard's warning.
-func (t *runnerTab) details(st feature.Step, listWidth, width int) []string {
+// details are st's why, your edit, and the guard's warning, wrapped to width.
+func (t *runnerTab) details(st feature.Step, width int) []string {
 	var out []string
 	add := func(text string, style func(string) string) {
 		if len(out) > 0 {
@@ -587,10 +599,6 @@ func (t *runnerTab) details(st feature.Step, listWidth, width int) []string {
 		for _, l := range wrap(text, width) {
 			out = append(out, style(l))
 		}
-	}
-	plain := func(s string) string { return s }
-	if clip(st.Cmd, cmdWidth(listWidth)) != st.Cmd {
-		add(st.Cmd, plain)
 	}
 	if st.Why != "" {
 		add(st.Why, dim)
@@ -608,12 +616,17 @@ func (t *runnerTab) details(st feature.Step, listWidth, width int) []string {
 // holds the pointer, mark, ID, and a result like "exit 127".
 func cmdWidth(width int) int { return width - 20 }
 
-// scroll keeps room lines of lines, around line at.
-func scroll(lines []string, at, room int) []string {
+// cursorLines are the list lines of the cursor's step.
+type cursorLines struct{ first, last int }
+
+// scroll keeps room lines of lines, with the cursor's step in the middle (its
+// top, if it's taller than room).
+func scroll(lines []string, at cursorLines, room int) []string {
 	if room <= 0 || len(lines) <= room {
 		return lines
 	}
-	first := min(max(at-room/2, 0), len(lines)-room)
+	first := at.first - max(room-(at.last-at.first+1), 0)/2
+	first = min(max(first, 0), len(lines)-room, at.first)
 	return lines[first : first+room]
 }
 
