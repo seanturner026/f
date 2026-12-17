@@ -60,9 +60,9 @@ picker (`3/5 done · next: …`).
 | Key | Does |
 |---|---|
 | `ctrl+space` | Feature picker (press again to close) |
-| `cmd+ctrl+c/v/p/x/t` | Tab: chat · nvim · prs · steps · shell (WezTerm → ctrl+alt → `f tab`) |
+| `cmd+ctrl+c/v/p/x/t` | Tab: chat · nvim · prs · runner · shell (WezTerm → ctrl+alt → `f tab`) |
 | `cmd+ctrl+a s e r g` | Repo tabs 1–5 (d/f are taken by macOS). Each tab label starts with its key (`a:argocd`) |
-| `opt+1…9` | Tab: `1` chat · `2` nvim · `3…` repos · then prs · steps · last shell |
+| `opt+1…9` | Tab: `1` chat · `2` nvim · `3…` repos · then prs · runner · last shell |
 | `ctrl+b t` | Popup shell (`exit` / `ctrl+d` closes it) |
 | `ctrl+b w` | Herdr's own workspace list |
 | `ctrl+b b` | Toggle the sidebar (hidden by default) |
@@ -83,19 +83,19 @@ asks GitHub every minute only while checks run or for 5 minutes after a push or
 new PR; otherwise it just watches for pushes. What it learns shows in the
 picker too.
 
-### Steps tab (`f steps`)
+### Runner tab (`f runner`, `cmd+ctrl+x`)
 
-Commands the agent wants you to run (state changes, your credentials) come here instead of the chat: it queues each with `f steps add`, one atomic command per step. You run them in your own shell, with a real terminal (SSO logins and prompts work); each result (exit code, the last 200 lines) reaches the agent with your next prompt, and the whole output stays in `.context/steps/<id>.log`.
+Commands the agent wants you to run (state changes, your credentials) come here instead of the chat: it queues each with `f runner add`. The tab is split: the queued commands on top, your shell below. A key types the next one into the shell, so `cd`, exports and logins carry over between steps, and you can run your own commands there in between. When a step finishes, its exit code and output (the last 200 lines) reach the agent with your next prompt; the whole output stays in `.context/runner/<id>.log`.
 
 | Key | Does |
 |---|---|
-| `⏎` | Run the step under the cursor (again, if it ran) |
-| `a` | Run the rest from the cursor; stops at a failure or a step the guard flags |
-| `y` | Run a step the guard flags (it would block the agent from it): ⏎ won't |
+| `⏎` | Send the step under the cursor to the shell (again, if it ran) |
+| `a` | Send it and the rest, one after another; stops at a failure or a step the guard flags |
+| `y` | Send a step the guard flags (it would block the agent from it): ⏎ won't |
 | `e` | Edit the command in `$EDITOR` first; the agent sees what it queued next to yours |
 | `s` | Skip it (the agent is told) |
 | `j` / `k` | Move |
-| `q` | Quit (`f resume` restarts the tab) |
+| `q` | Quit the list (`f resume` restarts it; the shell stays) |
 
 ### Picker (`ctrl+space` or bare `f`)
 

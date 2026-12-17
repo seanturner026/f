@@ -10,18 +10,17 @@ import (
 	"time"
 )
 
-// Steps are commands the agent queued for you to run (f steps add), in the
-// steps tab: you run each with your own shell and credentials, and the result
-// goes back to the agent with your next prompt. Stored in .context/steps.json.
+// Steps are commands the agent queued for you to run (f runner add), in the
+// runner tab: each goes to your shell there with a key, and its result back to
+// the agent with your next prompt. Stored in .context/runner.json.
 type Steps struct {
 	NextID int    `json:"next_id"`
 	List   []Step `json:"steps"`
 }
 
-// Step is one command, run in Dir (a repo of the feature; "" is the feature dir).
+// Step is one command for the runner's shell.
 type Step struct {
 	ID  int    `json:"id"`
-	Dir string `json:"dir,omitempty"`
 	Cmd string `json:"cmd"`
 	Why string `json:"why,omitempty"`
 	// EditedFrom is the agent's command, when you changed it before running it.
@@ -52,9 +51,9 @@ type StepRun struct {
 }
 
 // Add queues a step and returns it.
-func (s *Steps) Add(dir, cmd, why string) Step {
+func (s *Steps) Add(cmd, why string) Step {
 	s.NextID++
-	st := Step{ID: s.NextID, Dir: dir, Cmd: cmd, Why: why}
+	st := Step{ID: s.NextID, Cmd: cmd, Why: why}
 	s.List = append(s.List, st)
 	return st
 }
@@ -89,14 +88,19 @@ func (st *Step) Finish(run StepRun) {
 	}
 }
 
-// StepsPath is the feature's steps file.
+// StepsPath is the feature's runner queue.
 func StepsPath(l Layout, name string) string {
-	return filepath.Join(Dir(l, name), ContextDir, "steps.json")
+	return filepath.Join(Dir(l, name), ContextDir, "runner.json")
 }
 
-// StepLogPath is where a step's run writes its output.
+// RunnerDir holds the runner shell's recording and each step's output.
+func RunnerDir(l Layout, name string) string {
+	return filepath.Join(Dir(l, name), ContextDir, "runner")
+}
+
+// StepLogPath is a step's output, cut from the runner shell's recording.
 func StepLogPath(l Layout, name string, id int) string {
-	return filepath.Join(Dir(l, name), ContextDir, "steps", fmt.Sprintf("%d.log", id))
+	return filepath.Join(RunnerDir(l, name), fmt.Sprintf("%d.log", id))
 }
 
 // LoadSteps reads the feature's steps; a missing file is none.
@@ -116,7 +120,7 @@ func LoadSteps(l Layout, name string) (Steps, error) {
 }
 
 // UpdateSteps changes the feature's steps under a lock: the agent adds steps
-// while the steps tab records runs.
+// while the runner tab records runs.
 func UpdateSteps(l Layout, name string, fn func(*Steps) error) (Steps, error) {
 	unlock, err := lockFile(StepsPath(l, name)+".lock", true)
 	if err != nil {
@@ -143,5 +147,9 @@ func ClearSteps(l Layout, name string) error {
 	if err != nil {
 		return err
 	}
-	return os.RemoveAll(filepath.Join(Dir(l, name), ContextDir, "steps"))
+	logs, _ := filepath.Glob(filepath.Join(RunnerDir(l, name), "[0-9]*.log"))
+	for _, f := range logs {
+		_ = os.Remove(f)
+	}
+	return nil
 }
