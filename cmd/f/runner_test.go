@@ -126,7 +126,7 @@ func (r *typedKeys) Run(_ context.Context, _, _ string, args ...string) (string,
 
 func TestTypeToStep(t *testing.T) {
 	t.Parallel()
-	l := feature.Layout{Base: t.TempDir()}
+	l := feature.NewLayout(t.TempDir())
 	log := shellLog(l, "feat")
 	if err := os.MkdirAll(filepath.Dir(log), 0o755); err != nil {
 		t.Fatal(err)
