@@ -97,6 +97,8 @@ Commands the agent wants you to run (state changes, your credentials) come here 
 | `j` / `k` | Move |
 | `q` | Quit the list (`f resume` restarts it; the shell stays) |
 
+While a step runs, your keys go to it instead of the list: answer its `y/n` prompt or stop it with `ctrl+c` from here, without focusing the shell. If it ends while you're typing, the leftover keys are dropped.
+
 Each step is one line, its command cut to fit; the step under the cursor shows its whole command, wrapped. Past the divider on the right: that step's why, your edit, the guard's warning, and the keys. In a pane under 70 columns that goes under the list instead. The header shows which step the cursor is on, e.g. `3/20`.
 
 ### Picker (`ctrl+space` or bare `f`)

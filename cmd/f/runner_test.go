@@ -1,10 +1,16 @@
 package main
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/seanturner026/f/internal/feature"
+	"github.com/seanturner026/f/internal/tracing"
 )
 
 func TestLogTail(t *testing.T) {
@@ -107,5 +113,54 @@ func TestWrap(t *testing.T) {
 	want := []string{"one two", "three four", "abcdefghij", "klmnop"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("wrap = %q, want %q", got, want)
+	}
+}
+
+// typedKeys records what the runner sends to the shell pane.
+type typedKeys struct{ sent []string }
+
+func (r *typedKeys) Run(_ context.Context, _, _ string, args ...string) (string, error) {
+	r.sent = append(r.sent, args[len(args)-1])
+	return "", nil
+}
+
+func TestTypeToStep(t *testing.T) {
+	t.Parallel()
+	l := feature.Layout{Base: t.TempDir()}
+	log := shellLog(l, "feat")
+	if err := os.MkdirAll(filepath.Dir(log), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	record := func(s string) {
+		if err := os.WriteFile(log, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := &typedKeys{}
+	tab := &runnerTab{ctx: t.Context(), d: deps{layout: l, run: run}, name: "feat"}
+	if tab.typeToStep("s") {
+		t.Error("nothing running: the key is the list's")
+	}
+
+	_, span := tracing.Unit(t.Context(), "test")
+	tab.running = &pending{id: 1, span: span}
+	record("\x1b]133;C\x07sure? [y/n] ")
+	for _, k := range []string{"y", "\x03", "q"} {
+		if !tab.typeToStep(k) {
+			t.Errorf("%q went to the list while a step runs", k)
+		}
+	}
+	record("\x1b]133;C\x07sure? [y/n] y\r\n\x1b]133;D;0\x07")
+	for _, k := range []string{"s", "\r"} { // the step ended mid-word
+		if !tab.typeToStep(k) {
+			t.Errorf("leftover %q went to the list", k)
+		}
+	}
+	if want := []string{"y", "\x03", "q"}; !slices.Equal(run.sent, want) {
+		t.Errorf("sent %q, want %q", run.sent, want)
+	}
+	tab.typed = time.Now().Add(-2 * typingGap)
+	if tab.typeToStep("s") {
+		t.Error("the list should have its keys back after a pause")
 	}
 }

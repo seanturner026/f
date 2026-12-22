@@ -462,6 +462,14 @@ func RunInPane(ctx context.Context, r Runner, pane, cmd string) error {
 	return nil
 }
 
+// TypeInPane sends key to pane as typed: "y", "\r", an escape sequence.
+func TypeInPane(ctx context.Context, r Runner, pane, key string) error {
+	if err := call(ctx, r, nil, "pane", "send-text", pane, key); err != nil {
+		return fmt.Errorf("type in pane: %w", err)
+	}
+	return nil
+}
+
 // FeatureWorkspaces returns the IDs of open workspaces labelled with one of
 // names, keyed by label.
 func FeatureWorkspaces(ctx context.Context, r Runner, names []string) (map[string]string, error) {
