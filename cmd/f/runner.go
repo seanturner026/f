@@ -143,7 +143,8 @@ type runnerTab struct {
 	msg     string // the last action's result, under the list
 	running *pending
 	screen  *term.Screen
-	batch   bool // a: send the next open step when this one succeeds
+	batch   bool      // a: send the next open step when this one succeeds
+	typed   time.Time // your last key to a running step
 }
 
 // pending is a step sent to the shell, its output not finished yet.
@@ -204,10 +205,12 @@ func runRunnerTab(ctx context.Context, d deps, name string) error {
 		case <-ctx.Done():
 			return nil
 		case key, ok := <-keys:
-			if !ok || key == "q" {
+			if !ok || (key == "q" && !t.typing()) {
 				return nil
 			}
-			t.handle(key, s)
+			if !t.typeToStep(key) {
+				t.handle(key, s)
+			}
 			draw = true
 		case <-tick.C:
 		}
@@ -286,6 +289,33 @@ func (t *runnerTab) flag(cmd string) string {
 	return guard.CheckCommand(cmd, t.rules).Reason
 }
 
+// typingGap is how long after your last key to a step the next one still counts
+// as meant for it.
+const typingGap = time.Second
+
+// typing reports whether keys are for the step, not the list: it's running, or
+// ended while you typed (the rest of a "yes⏎" mustn't skip or run the next one).
+func (t *runnerTab) typing() bool {
+	return t.running != nil || time.Since(t.typed) < typingGap
+}
+
+// typeToStep passes key to the running step, so you can answer its prompt
+// without focusing the shell pane. False when the key is for the list.
+func (t *runnerTab) typeToStep(key string) bool {
+	if !t.typing() {
+		return false
+	}
+	t.typed = time.Now()
+	// Poll first: a key sent after the step ended would land on the shell's prompt.
+	if t.running == nil || t.poll() {
+		return true
+	}
+	if err := herdr.TypeInPane(t.ctx, t.d.run, t.shell, key); err != nil {
+		t.msg = red(err.Error())
+	}
+	return true
+}
+
 func (t *runnerTab) handle(key string, s feature.Steps) {
 	st := s.Get(t.cursor)
 	t.msg = ""
@@ -320,10 +350,6 @@ func (t *runnerTab) handle(key string, s feature.Steps) {
 // send types st into the shell pane, unless one is still running or the guard
 // flags it (and it isn't forced with y).
 func (t *runnerTab) send(st feature.Step, force bool) {
-	if t.running != nil {
-		t.msg = fmt.Sprintf("step %d is still running", t.running.id)
-		return
-	}
 	if reason := t.flag(st.Cmd); reason != "" && !force {
 		t.batch = false
 		t.msg = red("guard: "+reason) + " · y runs it anyway"
@@ -342,6 +368,7 @@ func (t *runnerTab) send(st feature.Step, force bool) {
 	}
 	t.cursor = st.ID
 	t.running = &pending{id: st.ID, offset: offset, at: time.Now(), span: span}
+	t.msg = dim(fmt.Sprintf("step %d is running: keys go to it (ctrl+c stops it)", st.ID))
 }
 
 // poll finishes the running step once the shell marks its end: records the
