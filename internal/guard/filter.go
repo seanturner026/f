@@ -55,8 +55,8 @@ type kubeNamed struct {
 }
 
 // FilterKubeconfig removes denied contexts (and clusters/users only they used)
-// from a kubeconfig in JSON form (`kubectl config view --raw -o json`). A
-// denied current-context is cleared. Returns JSON and the removed contexts.
+// from a kubeconfig in JSON form (`kubectl config view --raw -o json`), and
+// swaps denied AWS profiles for KubeProfile. A denied current-context is cleared. Returns JSON and the removed contexts.
 func FilterKubeconfig(raw []byte, r Rules) ([]byte, []string, error) {
 	var cfg map[string]any
 	if err := json.Unmarshal(raw, &cfg); err != nil {
@@ -85,7 +85,11 @@ func FilterKubeconfig(raw []byte, r Rules) ([]byte, []string, error) {
 	}
 	cfg["contexts"] = kept
 	cfg["clusters"] = keepNamed(cfg["clusters"], usedClusters)
-	cfg["users"] = keepNamed(cfg["users"], usedUsers)
+	users := keepNamed(cfg["users"], usedUsers)
+	for _, u := range users {
+		swapDeniedProfile(u, r)
+	}
+	cfg["users"] = users
 	if cur, _ := cfg["current-context"].(string); cur != "" && !ContextAllowed(r, cur) {
 		cfg["current-context"] = ""
 	}
@@ -94,6 +98,37 @@ func FilterKubeconfig(raw []byte, r Rules) ([]byte, []string, error) {
 		return nil, nil, fmt.Errorf("filter kubeconfig: %w", err)
 	}
 	return out, removed, nil
+}
+
+// swapDeniedProfile makes a kubeconfig user that logs in with a denied AWS
+// profile (exec env AWS_PROFILE or --profile) use KubeProfile, if that's allowed.
+func swapDeniedProfile(user any, r Rules) {
+	if r.KubeProfile == "" || !ProfileAllowed(r, r.KubeProfile) {
+		return
+	}
+	m, _ := user.(map[string]any)
+	u, _ := m["user"].(map[string]any)
+	login, _ := u["exec"].(map[string]any)
+	env, _ := login["env"].([]any)
+	for _, e := range env {
+		if v, ok := e.(map[string]any); ok && v["name"] == "AWS_PROFILE" {
+			if name, _ := v["value"].(string); !ProfileAllowed(r, name) {
+				v["value"] = r.KubeProfile
+			}
+		}
+	}
+	args, _ := login["args"].([]any)
+	for i, a := range args {
+		s, _ := a.(string)
+		if name, ok := strings.CutPrefix(s, "--profile="); ok && !ProfileAllowed(r, name) {
+			args[i] = "--profile=" + r.KubeProfile
+		}
+		if s == "--profile" && i+1 < len(args) {
+			if name, _ := args[i+1].(string); !ProfileAllowed(r, name) {
+				args[i+1] = r.KubeProfile
+			}
+		}
+	}
 }
 
 func keepNamed(list any, used map[string]bool) []any {

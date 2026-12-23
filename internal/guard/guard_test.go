@@ -232,3 +232,30 @@ func TestCheckCommand(t *testing.T) {
 		})
 	}
 }
+
+func TestFilterKubeconfigSwapsDeniedProfile(t *testing.T) {
+	t.Parallel()
+	in := `{"contexts":[{"name":"dev","context":{"user":"env"}},{"name":"stg","context":{"user":"args"}},{"name":"ok","context":{"user":"fine"}}],
+"users":[{"name":"env","user":{"exec":{"env":[{"name":"AWS_PROFILE","value":"eks-admin"}]}}},
+{"name":"args","user":{"exec":{"args":["--profile","eks-admin","--profile=eks-admin"]}}},
+{"name":"fine","user":{"exec":{"env":[{"name":"AWS_PROFILE","value":"team"}]}}}]}`
+	for _, tt := range []struct {
+		profile       string
+		admin, viewer int // how often each profile is left in the output
+	}{
+		{"viewer", 0, 3},
+		{"", 3, 0},
+		{"other-admin", 3, 0}, // denied itself: no swap
+	} {
+		r := guard.DefaultRules
+		r.KubeProfile = tt.profile
+		out, _, err := guard.FilterKubeconfig([]byte(in), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(out)
+		if a, v := strings.Count(s, "eks-admin"), strings.Count(s, "viewer"); a != tt.admin || v != tt.viewer || !strings.Contains(s, `"team"`) {
+			t.Errorf("kube_profile %q: %d admin, %d viewer:\n%s", tt.profile, a, v, s)
+		}
+	}
+}

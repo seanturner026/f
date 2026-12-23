@@ -22,6 +22,7 @@ type Rules struct {
 	AllowProfiles  []string `json:"allow_profiles"` // exceptions to DenyProfiles
 	DenyContexts   []string `json:"deny_contexts"`  // also applied to EKS cluster names
 	DefaultProfile string   `json:"default_profile"`
+	KubeProfile    string   `json:"kube_profile"` // logs in to contexts whose own profile is denied
 }
 
 // DefaultRules are the generic rules shipped in the repo; machine-specific
@@ -32,7 +33,7 @@ var DefaultRules = Rules{
 }
 
 // LoadRules returns DefaultRules extended by the JSON file at path (if it
-// exists): deny/allow lists are appended, default_profile replaces.
+// exists): deny/allow lists are appended, the profiles replace.
 func LoadRules(path string) (Rules, error) {
 	r := DefaultRules
 	r.DenyProfiles = append([]string(nil), r.DenyProfiles...)
@@ -53,6 +54,9 @@ func LoadRules(path string) (Rules, error) {
 	r.DenyContexts = append(r.DenyContexts, local.DenyContexts...)
 	if local.DefaultProfile != "" {
 		r.DefaultProfile = local.DefaultProfile
+	}
+	if local.KubeProfile != "" {
+		r.KubeProfile = local.KubeProfile
 	}
 	return r, nil
 }

@@ -235,6 +235,9 @@ the real files, are blocked with a reason.
 
 - Allowed now: profiles without `admin`/`prod` (plus any `allow_profiles` in `guard.json`),
   contexts without `prod` (dev, staging, minikube).
+- Contexts that log in with a denied AWS profile (say an EKS admin) fail for the agent,
+  unless `kube_profile` in `guard.json` names an allowed one to use instead. Only the
+  agent's kubeconfig changes; yours keeps its profile.
 - Change rules: edit `~/.config/f/guard.json`, then restart the chat tab.
 - SSO expired? Run `aws sso login` yourself (the agent's filtered config shares the
   login).
