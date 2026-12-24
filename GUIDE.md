@@ -87,12 +87,15 @@ picker too.
 
 Commands the agent wants you to run (state changes, your credentials) come here instead of the chat: it queues each with `f runner add`. The tab is split: the queued commands on top, your shell below. A key types the next one into the shell, so `cd`, exports and logins carry over between steps, and you can run your own commands there in between. When a step finishes, its exit code and output (the last 200 lines) reach the agent with your next prompt; the whole output stays in `.context/runner/<id>.log`.
 
+Commands you type in that shell yourself reach the agent the same way (the last 50 lines each), so it knows when you reran a failed step with another profile. Start one with a space to keep it from the agent's notes, e.g. when it prints a secret; it's still in `.context/runner/shell.log`. Only while the list is open.
+
 | Key | Does |
 |---|---|
 | `⏎` | Run the step under the cursor in the shell (again, if it ran) |
 | `a` | Run remaining: this step and the rest, one after another; stops at a failure or a step the guard flags |
 | `y` | Run a step the guard flags (it would block the agent from it): ⏎ won't |
 | `e` | Edit the command in `$EDITOR` first; the agent sees what it queued next to yours |
+| `c` | Copy the command to the clipboard |
 | `s` | Skip it (the agent is told) |
 | `j` / `k` | Move |
 | `q` | Quit the list (`f resume` restarts it; the shell stays) |

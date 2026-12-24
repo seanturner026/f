@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,9 @@ import (
 const (
 	stepNoteLines = 200
 	stepNoteBytes = 16 << 10
+	// Less for your own commands: there can be many between two prompts.
+	ownNoteLines = 50
+	ownNoteBytes = 4 << 10
 )
 
 // listShare is the list pane's share of the runner tab; its shell gets the rest.
@@ -83,18 +87,18 @@ func runnerClear(d deps, explicit string) error {
 	return feature.ClearSteps(d.layout, name)
 }
 
-// The runner shell marks each command with OSC 133 (C: output starts, D;<exit>:
-// it finished); script records them in order with the output.
+// The runner shell marks each command with OSC 133 (C;f=<base64 command>: output
+// starts, D;<exit>: it finished); script records them in order with the output.
 const runnerZshrc = `ZDOTDIR=$HOME
 [[ -r ~/.zshrc ]] && source ~/.zshrc
-_f_runner_preexec() { print -n '\e]133;C\a' }
+_f_runner_preexec() { print -n "\e]133;C;f=$(print -rn -- "$1" | base64 | tr -d '\n')\a" }
 _f_runner_precmd() { print -n "\e]133;D;$?\a" }
 preexec_functions+=(_f_runner_preexec)
 precmd_functions=(_f_runner_precmd $precmd_functions)
 `
 
 var (
-	outputStart = regexp.MustCompile(`\x1b\]133;C\x07`)
+	outputStart = regexp.MustCompile(`\x1b\]133;C(?:;f=([A-Za-z0-9+/=]*))?\x07`)
 	outputEnd   = regexp.MustCompile(`\x1b\]133;D;(\d+)\x07`)
 )
 
@@ -145,6 +149,7 @@ type runnerTab struct {
 	screen  *term.Screen
 	batch   bool      // a: send the next open step when this one succeeds
 	typed   time.Time // your last key to a running step
+	scanned int64     // how far into shell.log your own commands were looked for
 }
 
 // pending is a step sent to the shell, its output not finished yet.
@@ -172,6 +177,7 @@ func runRunnerTab(ctx context.Context, d deps, name string) error {
 	if t.shell, err = t.openShell(pane, tab); err != nil {
 		return err
 	}
+	t.scanned = t.logSize()
 	t.ctx = tracing.Detach(ctx) // open for weeks: each step is traced on its own
 	// Taking mouse reports turns the wheel off; the list has no links to click.
 	if t.screen, err = term.Open(true); err != nil {
@@ -188,7 +194,9 @@ func runRunnerTab(ctx context.Context, d deps, name string) error {
 		if fi, err := os.Stat(feature.StepsPath(d.layout, name)); err == nil && !fi.ModTime().Equal(seen) {
 			seen, draw = fi.ModTime(), true
 		}
-		if t.running != nil && t.poll() {
+		if t.running == nil {
+			t.noteOwn()
+		} else if t.poll() {
 			draw = true
 		}
 		s, err := feature.LoadSteps(d.layout, name)
@@ -344,7 +352,22 @@ func (t *runnerTab) handle(key string, s feature.Steps) {
 		if st != nil {
 			t.edit(*st)
 		}
+	case "c":
+		if st != nil {
+			t.copy(*st)
+		}
 	}
+}
+
+// copy puts st's command on the clipboard.
+func (t *runnerTab) copy(st feature.Step) {
+	c := exec.CommandContext(t.ctx, "pbcopy")
+	c.Stdin = strings.NewReader(st.Cmd)
+	if err := c.Run(); err != nil {
+		t.msg = red("copy: " + err.Error())
+		return
+	}
+	t.msg = dim(fmt.Sprintf("copied step %d", st.ID))
 }
 
 // send types st into the shell pane, unless one is still running or the guard
@@ -355,10 +378,8 @@ func (t *runnerTab) send(st feature.Step, force bool) {
 		t.msg = red("guard: "+reason) + " · y runs it anyway"
 		return
 	}
-	var offset int64
-	if fi, err := os.Stat(shellLog(t.d.layout, t.name)); err == nil {
-		offset = fi.Size()
-	}
+	t.noteOwn() // before the step's own output lands in the recording
+	offset := t.logSize()
 	ctx, span := tracing.Unit(t.ctx, "f runner step", attribute.Int("step", st.ID))
 	if err := herdr.RunInPane(ctx, t.d.run, t.shell, st.Cmd); err != nil {
 		tracing.End(span, err)
@@ -376,11 +397,13 @@ func (t *runnerTab) send(st feature.Step, force bool) {
 // Reports whether it finished.
 func (t *runnerTab) poll() bool {
 	p := t.running
-	out, exit, done := cutOutput(readFrom(shellLog(t.d.layout, t.name), p.offset))
+	ran, done := nextRun(readFrom(shellLog(t.d.layout, t.name), p.offset))
 	if !done {
 		return false
 	}
+	out, exit := ran.out, ran.exit
 	t.running = nil
+	t.scanned = p.offset + int64(ran.end)
 	var failed error
 	if exit != 0 {
 		failed = fmt.Errorf("exit %d", exit)
@@ -415,20 +438,66 @@ func (t *runnerTab) poll() bool {
 	return true
 }
 
-// cutOutput finds a command's output in the shell recording: between the first
-// start mark and the end mark after it.
-func cutOutput(rec string) (out string, exit int, done bool) {
-	start := outputStart.FindStringIndex(rec)
+// noteOwn tells the agent about the commands you typed in the shell yourself
+// since the last look. One typed with a leading space stays private.
+func (t *runnerTab) noteOwn() {
+	size := t.logSize()
+	if size < t.scanned { // a new shell started the recording over
+		t.scanned = 0
+	}
+	if size == t.scanned {
+		return
+	}
+	log := shellLog(t.d.layout, t.name)
+	rec := readFrom(log, t.scanned)
+	for {
+		run, done := nextRun(rec)
+		if !done {
+			return
+		}
+		rec = rec[run.end:]
+		t.scanned += int64(run.end)
+		if run.cmd != "" && !strings.HasPrefix(run.cmd, " ") {
+			t.note(ownNote(run, log))
+		}
+	}
+}
+
+func (t *runnerTab) logSize() int64 {
+	fi, err := os.Stat(shellLog(t.d.layout, t.name))
+	if err != nil {
+		return 0
+	}
+	return fi.Size()
+}
+
+// shellRun is one finished command in the shell recording.
+type shellRun struct {
+	cmd  string // as typed; "" from a shell started before the marks had it
+	out  string
+	exit int
+	end  int // where its end mark ends in the recording
+}
+
+// nextRun finds the first finished command in the shell recording: its output
+// is between the first start mark and the end mark after it.
+func nextRun(rec string) (shellRun, bool) {
+	start := outputStart.FindStringSubmatchIndex(rec)
 	if start == nil {
-		return "", 0, false
+		return shellRun{}, false
 	}
 	rest := rec[start[1]:]
 	end := outputEnd.FindStringSubmatchIndex(rest)
 	if end == nil {
-		return "", 0, false
+		return shellRun{}, false
 	}
-	exit, _ = strconv.Atoi(rest[end[2]:end[3]])
-	return rest[:end[0]], exit, true
+	run := shellRun{out: rest[:end[0]], end: start[1] + end[1]}
+	run.exit, _ = strconv.Atoi(rest[end[2]:end[3]])
+	if start[2] >= 0 {
+		cmd, _ := base64.StdEncoding.DecodeString(rec[start[2]:start[3]])
+		run.cmd = string(cmd)
+	}
+	return run, true
 }
 
 func readFrom(path string, offset int64) string {
@@ -491,7 +560,7 @@ func (t *runnerTab) note(n string) {
 }
 
 // runnerKeys are the list's keys, shown beside it (or under it in a narrow pane).
-var runnerKeys = [][2]string{{"⏎", "run"}, {"a", "run remaining"}, {"s", "skip"}, {"e", "edit"}, {"j/k", "move"}, {"q", "quit"}}
+var runnerKeys = [][2]string{{"⏎", "run"}, {"a", "run remaining"}, {"s", "skip"}, {"e", "edit"}, {"c", "copy"}, {"j/k", "move"}, {"q", "quit"}}
 
 // Below this width the list takes the whole pane: details under the cursor's
 // step, keys on one line at the bottom.
@@ -710,6 +779,19 @@ func stepNote(st feature.Step, run feature.StepRun, out string) string {
 	}
 	fmt.Fprintf(&b, "$ %s\n```\n%s\n```\nFull output: %s", st.Cmd, logTail(out, stepNoteLines, stepNoteBytes), run.Log)
 	return b.String()
+}
+
+// altScreen is what full-screen programs (vim, less) switch to: their output is
+// redraws, not text.
+const altScreen = "\x1b[?1049h"
+
+// ownNote is what the agent reads about a command you typed in the shell.
+func ownNote(run shellRun, log string) string {
+	out := "(full-screen program, output left out)"
+	if !strings.Contains(run.out, altScreen) {
+		out = logTail(run.out, ownNoteLines, ownNoteBytes)
+	}
+	return fmt.Sprintf("f runner: the user ran their own command in the runner's shell (not a queued step): exit %d.\n$ %s\n```\n%s\n```\nWhole recording: %s", run.exit, run.cmd, out, log)
 }
 
 // promptSP is zsh's mark for output without a final newline (PROMPT_SP), drawn

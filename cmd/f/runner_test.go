@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,17 +37,80 @@ func TestLogTail(t *testing.T) {
 	}
 }
 
-func TestCutOutput(t *testing.T) {
+func TestNextRun(t *testing.T) {
 	t.Parallel()
 	// The prompt's own mark (D with no C before it), the typed command, its
 	// output, the end mark, then the next prompt.
 	rec := "\x1b]133;D;0\x07~ » ls /nope\r\n\x1b]133;C\x07ls: /nope: No such file\r\n\x1b]133;D;1\x07~ » "
-	out, exit, done := cutOutput(rec)
-	if !done || exit != 1 || out != "ls: /nope: No such file\r\n" {
-		t.Errorf("cutOutput = %q, %d, %v", out, exit, done)
+	run, done := nextRun(rec)
+	if !done || run.exit != 1 || run.out != "ls: /nope: No such file\r\n" || rec[run.end:] != "~ » " {
+		t.Errorf("nextRun = %+v, %v", run, done)
 	}
-	if _, _, done := cutOutput("~ » sleep 9\r\n\x1b]133;C\x07"); done {
+	if _, done := nextRun("~ » sleep 9\r\n\x1b]133;C\x07"); done {
 		t.Error("done before the end mark")
+	}
+}
+
+// ran is a finished command as the runner shell records it.
+func ran(cmd, out string, exit string) string {
+	return "\x1b]133;C;f=" + base64.StdEncoding.EncodeToString([]byte(cmd)) + "\x07" + out + "\x1b]133;D;" + exit + "\x07~ » "
+}
+
+func TestNoteOwn(t *testing.T) {
+	t.Parallel()
+	l := feature.NewLayout(t.TempDir())
+	log := shellLog(l, "feat")
+	if err := os.MkdirAll(filepath.Dir(log), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tab := &runnerTab{ctx: t.Context(), d: deps{layout: l}, name: "feat"}
+	// look records rec as the whole log and returns the notes it led to.
+	look := func(rec string) string {
+		t.Helper()
+		if err := os.WriteFile(log, []byte(rec), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		tab.noteOwn()
+		notes, err := feature.TakeSyncNotes(l, "feat")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(notes, "\n")
+	}
+
+	rec := ran("aws sts get-caller-identity", "denied\r\n", "1") + ran(" echo hunter2", "hunter2\r\n", "0") +
+		ran("vim x", altScreen+"~~~", "0") + "\x1b]133;C\x07old shell\x1b]133;D;0\x07"
+	got := look(rec)
+	for _, want := range []string{"exit 1.\n$ aws sts get-caller-identity\n```\ndenied\n```", "$ vim x\n```\n(full-screen"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("notes lack %q:\n%s", want, got)
+		}
+	}
+	for _, no := range []string{"hunter2", "~~~", "old shell"} {
+		if strings.Contains(got, no) {
+			t.Errorf("notes have %q:\n%s", no, got)
+		}
+	}
+	if got := look(rec); got != "" {
+		t.Errorf("noted twice:\n%s", got)
+	}
+
+	// A queued step has its own note, so its output isn't yours.
+	_, span := tracing.Unit(t.Context(), "test")
+	tab.running = &pending{id: 1, offset: int64(len(rec)), span: span}
+	rec += ran("step", "from the step\r\n", "1")
+	if err := os.WriteFile(log, []byte(rec), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !tab.poll() {
+		t.Fatal("the step didn't finish")
+	}
+	if got := look(rec); strings.Contains(got, "their own command") {
+		t.Errorf("a step was noted as the user's:\n%s", got)
+	}
+
+	if got := look(ran("ls", "a\r\n", "0")); !strings.Contains(got, "$ ls\n") {
+		t.Errorf("a new shell's recording wasn't read from its start:\n%s", got)
 	}
 }
 
