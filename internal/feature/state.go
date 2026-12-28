@@ -158,15 +158,15 @@ func UpdateState(l Layout, name string, fn func(*State)) (State, error) {
 
 // lockState takes an exclusive lock on the feature's state.
 func lockState(l Layout, name string) (func(), error) {
-	return lockFile(StatePath(l, name)+".lock", true)
+	return LockFile(StatePath(l, name)+".lock", true)
 }
 
 // ErrBusy means another f holds a lock taken without waiting (LockWork).
 var ErrBusy = errors.New("another f is syncing or snapshotting this feature")
 
-// lockFile takes an exclusive lock on path (flock: released if the process
+// LockFile takes an exclusive lock on path (flock: released if the process
 // dies). Without wait it returns ErrBusy instead of waiting for another holder.
-func lockFile(path string, wait bool) (func(), error) {
+func LockFile(path string, wait bool) (func(), error) {
 	if err := contextDir(path); err != nil {
 		return nil, fmt.Errorf("lock %s: %w", filepath.Base(path), err)
 	}
@@ -206,20 +206,20 @@ func contextDir(path string) error {
 // two at once would move branches under each other. Without wait it returns
 // ErrBusy if another f holds it.
 func LockWork(l Layout, name string, wait bool) (func(), error) {
-	return lockFile(filepath.Join(Dir(l, name), ContextDir, "work.lock"), wait)
+	return LockFile(filepath.Join(Dir(l, name), ContextDir, "work.lock"), wait)
 }
 
 // SaveState writes the feature's state atomically. Use UpdateState to change
 // it: SaveState alone would overwrite concurrent changes.
 func SaveState(l Layout, name string, s State) error {
-	if err := writeJSON(StatePath(l, name), s); err != nil {
+	if err := WriteJSON(StatePath(l, name), s); err != nil {
 		return fmt.Errorf("save state: %w", err)
 	}
 	return nil
 }
 
-// writeJSON writes v as indented JSON to path atomically (temp file + rename).
-func writeJSON(path string, v any) error {
+// WriteJSON writes v as indented JSON to path atomically (temp file + rename).
+func WriteJSON(path string, v any) error {
 	if err := contextDir(path); err != nil {
 		return err
 	}

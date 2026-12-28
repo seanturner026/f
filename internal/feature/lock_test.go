@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/seanturner026/f/internal/comments"
 	"github.com/seanturner026/f/internal/feature"
 	"github.com/seanturner026/f/internal/model"
 )
@@ -31,13 +32,14 @@ func TestLockWork(t *testing.T) {
 func TestConcurrentWritersKeepEachOthersChanges(t *testing.T) {
 	t.Parallel()
 	l := newLayout(t, "feat", "app")
+	place := comments.Place{Root: feature.Dir(l, "feat")}
 	const n = 20
 	var wg sync.WaitGroup
 	for i := range n {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			if _, err := feature.AddComment(l, "feat", model.Comment{File: "app/x.go", Line1: i + 1, Note: fmt.Sprint(i)}); err != nil {
+			if _, err := place.Add(model.Comment{File: "app/x.go", Line1: i + 1, Note: fmt.Sprint(i)}); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -51,7 +53,7 @@ func TestConcurrentWritersKeepEachOthersChanges(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	cs, _ := feature.LoadComments(l, "feat")
+	cs, _ := place.Load()
 	ids := map[int]bool{}
 	for _, c := range cs {
 		ids[c.ID] = true

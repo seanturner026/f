@@ -8,14 +8,23 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/seanturner026/f/internal/comments"
 	"github.com/seanturner026/f/internal/feature"
-	"github.com/seanturner026/f/internal/herdr"
 	"github.com/seanturner026/f/internal/model"
 )
 
+// commentPlace is where comments belong: feature explicit, or the cwd's place.
+func commentPlace(d deps, explicit string) (comments.Place, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return comments.Place{}, err
+	}
+	return comments.Find(d.layout, d.run, explicit, cwd)
+}
+
 // commentAdd reads a comment as JSON on stdin (as nvim/f.lua sends it) and saves it.
 func commentAdd(d deps, explicit string, in io.Reader) error {
-	name, err := resolve(d, explicit)
+	place, err := commentPlace(d, explicit)
 	if err != nil {
 		return err
 	}
@@ -23,7 +32,7 @@ func commentAdd(d deps, explicit string, in io.Reader) error {
 	if err := json.NewDecoder(in).Decode(&c); err != nil {
 		return fmt.Errorf("comment add: read JSON from stdin: %w", err)
 	}
-	saved, err := feature.AddComment(d.layout, name, c)
+	saved, err := place.Add(c)
 	if err != nil {
 		return err
 	}
@@ -32,11 +41,11 @@ func commentAdd(d deps, explicit string, in io.Reader) error {
 
 // commentList prints pending comments (JSON for nvim, or readable).
 func commentList(d deps, explicit string, asJSON bool) error {
-	name, err := resolve(d, explicit)
+	place, err := commentPlace(d, explicit)
 	if err != nil {
 		return err
 	}
-	cs, err := feature.LoadComments(d.layout, name)
+	cs, err := place.Load()
 	if err != nil {
 		return err
 	}
@@ -56,7 +65,7 @@ func commentList(d deps, explicit string, asJSON bool) error {
 
 // commentDelete removes the pending comments with the given IDs (nvim's picker).
 func commentDelete(d deps, explicit string, args []string) error {
-	name, err := resolve(d, explicit)
+	place, err := commentPlace(d, explicit)
 	if err != nil {
 		return err
 	}
@@ -66,27 +75,27 @@ func commentDelete(d deps, explicit string, args []string) error {
 			return fmt.Errorf("comment delete: %q isn't a comment ID", a)
 		}
 	}
-	return feature.DeleteComments(d.layout, name, ids...)
+	return place.Delete(ids...)
 }
 
 func commentClear(d deps, explicit string) error {
-	name, err := resolve(d, explicit)
+	place, err := commentPlace(d, explicit)
 	if err != nil {
 		return err
 	}
-	return feature.ClearComments(d.layout, name)
+	return place.Clear()
 }
 
-// commentSend sends the pending comments (nvim's and tuicr's) to the
-// feature's agent as one prompt and clears them; with print it writes the
+// commentSend sends the pending comments (nvim's and, in a feature, tuicr's) to
+// the place's agent as one prompt and clears them; with print it writes the
 // prompt to stdout instead (the mod's /fsr submits it). If sending fails,
 // they're kept and the message is copied.
 func commentSend(ctx context.Context, d deps, explicit string, print bool) error {
-	name, err := resolve(d, explicit)
+	place, err := commentPlace(d, explicit)
 	if err != nil {
 		return err
 	}
-	cs, err := feature.LoadComments(d.layout, name)
+	cs, err := place.Load()
 	if err != nil {
 		return err
 	}
@@ -94,11 +103,14 @@ func commentSend(ctx context.Context, d deps, explicit string, print bool) error
 	for i, c := range cs {
 		sent[i] = c.ID
 	}
-	reviewed, sessions, err := feature.TuicrComments(ctx, d.run, d.layout, name)
-	if err != nil {
-		return err
+	var sessions []feature.ReviewSession
+	if place.Feature != "" {
+		var reviewed []model.Comment
+		if reviewed, sessions, err = feature.TuicrComments(ctx, d.run, d.layout, place.Feature); err != nil {
+			return err
+		}
+		cs = append(cs, reviewed...)
 	}
-	cs = append(cs, reviewed...)
 	if len(cs) == 0 {
 		if !print {
 			info("no pending comments")
@@ -108,10 +120,10 @@ func commentSend(ctx context.Context, d deps, explicit string, print bool) error
 	msg := model.CommentsMessage(cs)
 	if print {
 		fmt.Print(msg)
-	} else if err := promptAgentOrCopy(ctx, d, name, msg); err != nil {
+	} else if err := promptOrCopy(ctx, place.Agent, msg); err != nil {
 		return fmt.Errorf("%w (comments kept; message copied to clipboard)", err)
 	}
-	if err := feature.DeleteComments(d.layout, name, sent...); err != nil {
+	if err := place.Delete(sent...); err != nil {
 		return err
 	}
 	if err := feature.DeleteTuicrComments(ctx, d.run, sessions); err != nil {
@@ -123,10 +135,10 @@ func commentSend(ctx context.Context, d deps, explicit string, print bool) error
 	return nil
 }
 
-// promptAgentOrCopy sends msg to the feature's agent (via Herdr); if that fails,
-// msg goes on the clipboard so it isn't lost.
-func promptAgentOrCopy(ctx context.Context, d deps, name, msg string) error {
-	err := herdr.PromptAgent(ctx, d.run, feature.Dir(d.layout, name), msg)
+// promptOrCopy sends msg to the agent; if that fails, msg goes on the
+// clipboard so it isn't lost.
+func promptOrCopy(ctx context.Context, to comments.Agent, msg string) error {
+	err := to.Prompt(ctx, msg)
 	if err != nil {
 		_ = copyToClipboard(msg)
 	}
