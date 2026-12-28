@@ -121,7 +121,7 @@ func LoadSteps(l Layout, name string) (Steps, error) {
 // UpdateSteps changes the feature's steps under a lock: the agent adds steps
 // while the runner tab records runs.
 func UpdateSteps(l Layout, name string, fn func(*Steps) error) (Steps, error) {
-	unlock, err := lockFile(StepsPath(l, name)+".lock", true)
+	unlock, err := LockFile(StepsPath(l, name)+".lock", true)
 	if err != nil {
 		return Steps{}, err
 	}
@@ -133,7 +133,7 @@ func UpdateSteps(l Layout, name string, fn func(*Steps) error) (Steps, error) {
 	if err := fn(&s); err != nil {
 		return s, err
 	}
-	return s, writeJSON(StepsPath(l, name), s)
+	return s, WriteJSON(StepsPath(l, name), s)
 }
 
 // ClearSteps drops every step and its log; ids keep counting up, so a note

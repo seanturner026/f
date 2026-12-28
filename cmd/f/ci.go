@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/seanturner026/f/internal/comments"
 	"github.com/seanturner026/f/internal/feature"
 	"github.com/seanturner026/f/internal/github"
 	"github.com/seanturner026/f/internal/model"
@@ -74,7 +75,7 @@ func sendCIFix(ctx context.Context, d deps, name string) (int, error) {
 	if err != nil || n == 0 {
 		return 0, err
 	}
-	if err := promptAgentOrCopy(ctx, d, name, msg); err != nil {
+	if err := promptOrCopy(ctx, comments.HerdrTUI{Run: d.run, Dir: feature.Dir(d.layout, name)}, msg); err != nil {
 		return n, fmt.Errorf("%w (prompt copied to clipboard)", err)
 	}
 	return n, nil

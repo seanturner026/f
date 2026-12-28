@@ -1,5 +1,4 @@
--- f: nvim side of `f` feature workspaces: comments for the agent while editing.
--- Reviews are tuicr (`f review` in each repo tab). Reads <feature>/.context/feature.json.
+-- f: comments for the agent while editing. Reviews are tuicr (`f review` in each repo tab).
 --
 --   :FComment [note]   comment on the current line / visual selection   <leader>pc
 --   :FComments         list pending comments (quickfix)                 <leader>pl
@@ -7,8 +6,8 @@
 --   :FSend             send all (and tuicr's) to the agent and clear     <leader>ps
 --   :FClear            discard all
 --
--- Works inside an `f` feature: <base>/.features/<feature>/<repo>/...
--- The agent is found via `herdr agent list`: the one whose cwd is the feature root.
+-- Works inside an `f` feature (the agent running in its root, in Herdr TUI), and in
+-- any folder with .context/agent.json: {"hc": "<a Herdr app terminal's name>"}.
 
 -- f records who called it in its traces (f trace stats).
 local F_ENV = { F_CALLER = "nvim" }
@@ -31,30 +30,21 @@ local function buf_path(buf)
   return path
 end
 
--- feature_info finds the feature containing path (or the cwd) by walking up
--- to its .context/feature.json, which f writes (feature.Info).
-local function feature_info(path)
+-- place_of finds where path's (or the cwd's) comments belong, as `f` does
+-- (internal/comments): its feature, else the nearest folder that opted in.
+local function place_of(path)
   local start = path and vim.fs.dirname(path) or vim.fn.getcwd()
-  local ctx = vim.fs.find(".context", { upward = true, type = "directory", path = start })[1]
-  if not ctx then
-    return nil
+  local found = vim.fs.find(".context", { upward = true, type = "directory", path = start, limit = math.huge })
+  for _, file in ipairs({ "feature.json", "agent.json" }) do
+    for _, ctx in ipairs(found) do
+      if vim.uv.fs_stat(ctx .. "/" .. file) then
+        return vim.fs.dirname(ctx)
+      end
+    end
   end
-  local fd = io.open(ctx .. "/feature.json")
-  if not fd then
-    return nil
-  end
-  local ok, info = pcall(vim.json.decode, fd:read("*a"))
-  fd:close()
-  return ok and info or nil
 end
 
--- feature root for a path (or the cwd).
-local function feature_of(path)
-  local info = feature_info(path)
-  return info and info.root
-end
-
--- f_cli runs `f args...` in the feature root (stdin optional).
+-- f_cli runs `f args...` in the place's root (stdin optional).
 local function f_cli(root, args, stdin)
   local res = vim.system(vim.list_extend({ "f" }, args), { cwd = root, stdin = stdin, text = true, env = F_ENV }):wait()
   return res.code == 0, res.stdout or "", vim.trim(res.stderr or "")
@@ -78,14 +68,14 @@ local function render(buf)
     return
   end
   local path = buf_path(buf)
-  local info = path and feature_info(path)
-  if not info then
+  local root = path and place_of(path)
+  if not root then
     return
   end
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-  local rel = path:sub(#info.root + 2)
+  local rel = path:sub(#root + 2)
   local count = vim.api.nvim_buf_line_count(buf)
-  for _, c in ipairs(load_comments(info.root)) do
+  for _, c in ipairs(load_comments(root)) do
     if c.file == rel then
       pcall(vim.api.nvim_buf_set_extmark, buf, ns, math.min(c.line2, count) - 1, 0, {
         virt_lines = { { { "  💬 " .. c.note, "DiagnosticHint" } } },
@@ -108,9 +98,9 @@ local function add(opts)
   if not path then
     return vim.notify("FComment: comment on the real file (right side of the diff)", vim.log.levels.WARN)
   end
-  local root = feature_of(path)
+  local root = place_of(path)
   if not root then
-    return vim.notify("FComment: not inside an f feature", vim.log.levels.WARN)
+    return vim.notify("FComment: comments aren't set up here", vim.log.levels.WARN)
   end
   local l1, l2 = opts.line1, opts.line2
 
@@ -141,7 +131,7 @@ local function add(opts)
 end
 
 local function current_root()
-  return feature_of(buf_path(0) or nil) or feature_of(nil)
+  return place_of(buf_path(0) or nil) or place_of(nil)
 end
 
 local function clear()
@@ -152,11 +142,11 @@ local function clear()
   end
 end
 
--- Send pending comments to this feature's agent (f finds it via Herdr).
+-- Send pending comments to the place's agent (f finds it).
 local function send()
   local root = current_root()
   if not root then
-    return vim.notify("FComment: not inside an f feature", vim.log.levels.WARN)
+    return vim.notify("FComment: comments aren't set up here", vim.log.levels.WARN)
   end
   vim.system({ "f", "comment", "send" }, { cwd = root, text = true, env = F_ENV }, function(res)
     vim.schedule(function()
@@ -201,7 +191,7 @@ end
 local function pick()
   local root = current_root()
   if not root then
-    return vim.notify("FComment: not inside an f feature", vim.log.levels.WARN)
+    return vim.notify("FComment: comments aren't set up here", vim.log.levels.WARN)
   end
   if #comment_items(root) == 0 then
     return vim.notify("no pending comments")

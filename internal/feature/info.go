@@ -44,7 +44,7 @@ func LoadInfo(l Layout, name string) (Info, error) {
 // UpdateInfo changes the feature's info under a lock, as UpdateState does for
 // its state: concurrent writers (f goal, f setup) would drop each other's fields.
 func UpdateInfo(l Layout, name string, fn func(*Info)) (Info, error) {
-	unlock, err := lockFile(InfoPath(l, name)+".lock", true)
+	unlock, err := LockFile(InfoPath(l, name)+".lock", true)
 	if err != nil {
 		return Info{}, err
 	}
@@ -54,7 +54,7 @@ func UpdateInfo(l Layout, name string, fn func(*Info)) (Info, error) {
 		return Info{}, err
 	}
 	fn(&info)
-	if err := writeJSON(InfoPath(l, name), info); err != nil {
+	if err := WriteJSON(InfoPath(l, name), info); err != nil {
 		return Info{}, fmt.Errorf("save feature info: %w", err)
 	}
 	return info, nil

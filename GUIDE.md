@@ -196,6 +196,9 @@ Send comments with `/fsr [text]` in chat (or `f comment send`).
 nvim comments are saved in
 `.context/comments.json`, so they survive closing nvim.
 
+The same keys work in any folder outside a feature that has a `.context/agent.json` naming a terminal in
+the Herdr app: `{"hc": "tutor"}` sends the comments there with `hc send`.
+
 ## f commands
 
 | Command | Does |
@@ -273,7 +276,7 @@ the real files, are blocked with a reason.
 | Workspace has an old tab layout | `ctrl+b shift+d` to close it, then `f <name>` |
 | Bash says "guard not set up" | `f creds` in a shell shows the error; fix, then restart the chat tab |
 | A command is blocked by guard | Read the reason; it's intended. Run it yourself if you really mean it |
-| `<leader>ps` failed | No agent in that feature; comments are kept and the message is on your clipboard |
+| `<leader>ps` failed | No agent in that feature (or no terminal with the name in `.context/agent.json`); comments are kept and the message is on your clipboard |
 | Repo tab says "no changes to review yet" | Nothing to diff yet; it checks every 3s while you're looking and opens tuicr once there is |
 | Picker status looks stale | Agent status is live from Herdr; PRs and CI refresh every 30 min (launchd), after each agent turn, and in the prs tab; `f prs -r` forces |
 | Mod changes not active | Claude Code reloads the `f` mod on save (`/reload-plugins` forces) |
